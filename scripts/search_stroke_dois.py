@@ -252,14 +252,23 @@ STUDY_DESIGN_PATTERNS: Dict[str, "re.Pattern[str]"] = {
         r"(?:\S+ ){0,5}(?:randomi[sz]ed |controlled |clinical )*trials?\b",
         re.IGNORECASE,
     ),
-    # not trials whatever they say: correspondence about a trial, and animal studies
-    "not_trial_title": re.compile(
-        r"^(?:letter|response|reply|authors?['’]? reply|in reply|comment|correspondence|re:)\b|"
-        r"\b(?:rats?|mice|mouse|murine|rodents?|rabbits?|canine|porcine|swine|primates?|zebrafish)\b",
+    # never trials whatever they say: correspondence about a trial, animal studies, case reports
+    "correspondence_title": re.compile(
+        r"^(?:letter|response|reply|authors?['’]? reply|in reply|comment|correspondence|re:|editorial)\b",
+        re.IGNORECASE,
+    ),
+    "animal_title": re.compile(
+        r"\b(?:rats?|mice|mouse|murine|rodents?|rabbits?|canine|porcine|swine|pigs?|primates?|monkeys?|zebrafish|"
+        r"sheep|dogs?)\b",
+        re.IGNORECASE,
+    ),
+    "case_report_title": re.compile(
+        r"\bcase report\b|\ba case of\b|\bcase presentation\b|:\s*a case\b|\breport of (?:a|one|two|three) cases?\b",
         re.IGNORECASE,
     ),
 }
 STUDY_DESIGN_COLS = ["study_design", "is_trial", "pubmed_trial"]
+STUDY_DESIGNS = ["trial", "systematic_review", "case_report", "animal", "correspondence", "review", "other"]
 # PubMed publication types that make a record a trial; the pipeline asks PubMed for the discipline's title terms
 # restricted to these types, one query per year, and keeps the DOIs (pubmed_trial_dois.json in the output dir).
 PUBMED_TRIAL_PUBTYPES = [
@@ -267,7 +276,17 @@ PUBMED_TRIAL_PUBTYPES = [
     "Clinical Trial, Phase III", "Clinical Trial, Phase IV", "Controlled Clinical Trial", "Pragmatic Clinical Trial",
     "Equivalence Trial", "Adaptive Clinical Trial", "Clinical Trial Protocol",
 ]
-PUBMED_TRIAL_DOIS_FILE = "pubmed_trial_dois.json"
+PUBMED_TRIAL_DOIS_FILE = "pubmed_trial_dois.json"   # trials only (pipeline runs before 2026-11)
+# One PubMed query per year and design on the discipline's title terms; DOIs per design go to
+# pubmed_design_dois.json in the output dir. "trial" uses PUBMED_TRIAL_PUBTYPES.
+PUBMED_DESIGN_FILTERS: Dict[str, str] = {
+    "systematic_review": '"Systematic Review"[Publication Type] OR "Meta-Analysis"[Publication Type]',
+    "case_report": '"Case Reports"[Publication Type]',
+    "animal": 'animals[mh] NOT humans[mh]',
+    "correspondence": '"Letter"[Publication Type] OR "Editorial"[Publication Type] OR "Comment"[Publication Type]',
+    "review": '"Review"[Publication Type]',
+}
+PUBMED_DESIGN_DOIS_FILE = "pubmed_design_dois.json"
 STUDY_DESIGN_DESCRIPTION = (
     "Trials = reports of interventional trials and their secondary analyses: PubMed indexes the paper as a trial "
     "(randomized controlled trial, clinical trial, any phase, or trial protocol), or its title and abstract describe "
@@ -407,6 +426,34 @@ DAS_NO_STATEMENT_LABEL = "no_statement"
 DAS_CATEGORIES = DAS_PRIMARY_PRIORITY + [DAS_OTHER_LABEL, DAS_NO_STATEMENT_LABEL]
 DAS_TEXT_COLS = ["das_pmcid", "das_primary", "das_text"]
 DAS_FULLTEXT_FLAG_COLS = ["das_mentions_github", "das_mentions_supplement", "das_mentions_trial_registration"]
+# Full-text flags version 2 (2026-11): das_mentions_trial_registration = the article states its own registration:
+# a registry identifier (trial registries, PROSPERO, OSF / AsPredicted, preclinical registries) with a registration
+# cue within 250 characters before it or 80 after, outside the reference list, case-insensitive. Version 1 matched
+# NCT/ISRCTN/ChiCTR/PROSPERO strings anywhere (cited trials included) and missed most other registries.
+DAS_FLAGS_VERSION = 2
+FULLTEXT_REGISTRY_ID_RE = re.compile(
+    r"NCT\s?0\d{7}|ISRCTN\s?\d{8}|ChiCTR[-\w]*\d{6,}|ACTRN\s?\d{14}|CTRI/\d{4}/\d{2,3}/\d{5,6}|IRCT\w*\d{6,}|"
+    r"UMIN\s?\d{9}|DRKS\s?\d{8}|jRCT\w*\d{6,}|KCT\s?\d{7}|TCTR\d{11}|PACTR\d{15}|"
+    r"EudraCT\s*(?:No\.?|number)?\s*:?\s*\d{4}-\d{6}-\d{2}|\b20\d{2}-5\d{5}-\d{2}-00\b|NTR\s?\d{4,}|\bNL\d{4,}\b|"
+    r"SLCTR/\d{4}/\d{3}|RBR-\w{6,}|CRD\s?42\d{6,}|INPLASY\d{6,}|researchregistry\d{3,}|"
+    r"osf\.io/\w{4,}|aspredicted\.org|PCTE\d{7}|10\.17590/asr\.\d+",
+    re.IGNORECASE,
+)
+FULLTEXT_REGISTRATION_CUE_RE = re.compile(r"regist(?:ered|ration|ry|er)|identifier|clinicaltrials\.gov|PROSPERO|pre-?regist", re.IGNORECASE)
+
+
+def fulltext_states_registration(text: str) -> bool:
+    """True when a registry identifier has a registration cue within 250 characters before it or 80 after."""
+    for match in FULLTEXT_REGISTRY_ID_RE.finditer(text or ""):
+        if FULLTEXT_REGISTRATION_CUE_RE.search(text[max(0, match.start() - 250): match.end() + 80]):
+            return True
+    return False
+
+
+def das_stale_flag_records(fetched: Dict[str, Dict[str, Any]]) -> List[str]:
+    """PMCIDs of cached full texts whose flags predate ``DAS_FLAGS_VERSION`` (refetched by --das-audit-refresh-flags)."""
+    return [pmcid for pmcid, rec in fetched.items()
+            if rec.get("http") == 200 and int(((rec.get("flags") or {}).get("flags_version")) or 1) < DAS_FLAGS_VERSION]
 DAS_BOOL_COLS = ["das_available", "das_has_statement", *DAS_FULLTEXT_FLAG_COLS]
 
 TEXT_COLS = [
@@ -548,6 +595,7 @@ class PipelineConfig:
     das_audit_seed: int = 2026
     das_audit_all: bool = False
     das_audit_refetch_empty: bool = False
+    das_audit_refresh_flags: bool = False
     country_income_csv: str = ""
     openalex_search_field: str = "title"   # title.search (benchmark) or title_and_abstract.search (sensitivity)
     disable_pubmed_trials: bool = False   # skip the PubMed trial-publication-type lookup (study design from text only)
@@ -786,6 +834,12 @@ def parse_args(script_root: Optional[Path] = None) -> Tuple[PipelineConfig, Pipe
         ),
     )
     parser.add_argument(
+        "--das-audit-refresh-flags",
+        action="store_true",
+        help="Refetch cached full texts whose flags predate DAS_FLAGS_VERSION (one-off after a flag change; "
+        "about 1.5 h per discipline).",
+    )
+    parser.add_argument(
         "--das-audit-refetch-empty",
         action="store_true",
         help=(
@@ -860,6 +914,7 @@ def parse_args(script_root: Optional[Path] = None) -> Tuple[PipelineConfig, Pipe
         das_audit_seed=int(args.das_audit_seed),
         das_audit_all=bool(args.das_audit_all),
         das_audit_refetch_empty=bool(args.das_audit_refetch_empty),
+        das_audit_refresh_flags=bool(args.das_audit_refresh_flags),
         max_per_query=max(0, args.max_per_query),
         refresh_openalex=args.refresh_openalex,
         force=args.force,
@@ -3154,12 +3209,14 @@ def apply_registration_flags(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def apply_study_design_flags(df: pd.DataFrame, pubmed_trial_dois: Optional[Iterable[str]] = None) -> pd.DataFrame:
-    """Study design: ``study_design`` (``trial``, ``systematic_review`` or ``other``), ``is_trial`` and, when the
-    PubMed trial DOIs are given, ``pubmed_trial``. A paper is a trial when PubMed indexes it as one or its title
-    and abstract describe one (``STUDY_DESIGN_PATTERNS``); the two disagree in both directions (PubMed misses
-    many pilot trials and recent secondary analyses, the text misses secondary analyses that never name the trial),
-    so their union is used."""
+def apply_study_design_flags(df: pd.DataFrame, pubmed: Optional[Any] = None) -> pd.DataFrame:
+    """Study design: ``study_design`` (one of ``STUDY_DESIGNS``), ``is_trial`` and, when PubMed DOIs are given,
+    ``pubmed_trial``. ``pubmed`` is either the DOIs of PubMed's trial records (a list) or a dict of DOIs per design
+    (``pubmed_design_dois.json``). Each class is PubMed's publication type or MeSH united with a title (and, for
+    trials, abstract) rule, because the two miss different papers. Precedence: trial, systematic review, case
+    report, animal study, correspondence (letters, editorials, comments), narrative review, other (human primary
+    research that is not a trial). A text-only "trial" is dropped when PubMed or the title says animal study, and
+    systematic reviews, reviews and correspondence are never text-only trials."""
     if df.empty:
         for col in STUDY_DESIGN_COLS:
             if col not in df.columns:
@@ -3168,23 +3225,31 @@ def apply_study_design_flags(df: pd.DataFrame, pubmed_trial_dois: Optional[Itera
     title = df.get("title", pd.Series("", index=df.index)).fillna("").astype(str)
     abstract = df.get("abstract", pd.Series("", index=df.index)).fillna("").astype(str)
     work_type = df.get("work_type", pd.Series("", index=df.index)).fillna("").astype(str).str.lower()
-    review = title.str.contains(STUDY_DESIGN_PATTERNS["systematic_review_title"], na=False)
-    trial = (
-        ~review
-        & work_type.ne("review")
-        & ~title.str.contains(STUDY_DESIGN_PATTERNS["not_trial_title"], na=False)
-        & (title.str.contains(STUDY_DESIGN_PATTERNS["trial_title"], na=False)
-           | abstract.str.contains(STUDY_DESIGN_PATTERNS["trial_abstract"], na=False))
+    sets: Dict[str, set] = {}
+    if pubmed is not None:
+        raw = pubmed if isinstance(pubmed, dict) else {"trial": pubmed}
+        for key, values in raw.items():
+            sets[key] = {normalize_doi(d) for d in (values or [])} - {""}
+    doi = df.get("doi", pd.Series("", index=df.index)).map(normalize_doi)
+    no = pd.Series(False, index=df.index)
+    pm = {k: (doi.isin(sets[k]) & doi.ne("")) if k in sets else no for k in STUDY_DESIGNS}
+    P = STUDY_DESIGN_PATTERNS
+    sr = title.str.contains(P["systematic_review_title"], na=False) | pm["systematic_review"]
+    case = title.str.contains(P["case_report_title"], na=False) | pm["case_report"]
+    animal = title.str.contains(P["animal_title"], na=False) | pm["animal"]
+    corr = title.str.contains(P["correspondence_title"], na=False) | pm["correspondence"]
+    review = work_type.eq("review") | pm["review"]
+    text_trial = (
+        ~sr & ~review & ~corr & ~animal & ~case
+        & (title.str.contains(P["trial_title"], na=False) | abstract.str.contains(P["trial_abstract"], na=False))
     )
-    if pubmed_trial_dois is not None:
-        wanted = {normalize_doi(d) for d in pubmed_trial_dois} - {""}
-        doi = df.get("doi", pd.Series("", index=df.index)).map(normalize_doi)
-        pubmed = doi.isin(wanted) & doi.ne("")
-        df["pubmed_trial"] = pubmed
-        trial = trial | pubmed
+    trial = text_trial | pm["trial"]
+    if "trial" in sets:
+        df["pubmed_trial"] = pm["trial"]
     design = pd.Series("other", index=df.index, dtype="object")
-    design[review] = "systematic_review"
-    design[trial] = "trial"
+    for name, mask in (("review", review), ("correspondence", corr), ("animal", animal), ("case_report", case),
+                       ("systematic_review", sr), ("trial", trial)):
+        design[mask] = name                      # later assignments win: the list runs from lowest precedence up
     df["study_design"] = design
     df["is_trial"] = trial
     return df
@@ -3196,48 +3261,86 @@ def pubmed_trial_query(terms: Sequence[str], year: int) -> str:
     return f'({title}) AND ({types}) AND ("{year}/01/01"[Date - Publication] : "{year}/12/31"[Date - Publication])'
 
 
-def fetch_pubmed_trial_dois(cfg: "PipelineConfig", session: requests.Session, out_path: Path) -> Optional[List[str]]:
-    """DOIs of the PubMed records that match the discipline's title terms and carry a trial publication type,
-    one esearch + paged esummary per year. Cheap (trials are a few percent of a field). Writes ``out_path``
-    (JSON: query, per-year counts, DOIs); returns None if any year failed, so a partial set is never used."""
+def pubmed_design_query(terms: Sequence[str], year: int, design: str) -> str:
+    if design == "trial":
+        return pubmed_trial_query(terms, year)
+    title = " OR ".join(f'"{WS_RE.sub(" ", str(t).replace(chr(34), " ")).strip()}"[Title]' for t in terms if str(t).strip())
+    return f'({title}) AND ({PUBMED_DESIGN_FILTERS[design]}) AND ("{year}/01/01"[Date - Publication] : "{year}/12/31"[Date - Publication])'
+
+
+def _pubmed_query_dois(cfg: "PipelineConfig", session: requests.Session, query: str, label: str) -> Optional[Tuple[int, set]]:
+    """esearch (history) + paged esummary: (record count, DOIs), or None if a request failed."""
     base = ncbi_common_params(cfg.pubmed_email, cfg.pubmed_api_key, cfg.pubmed_tool)
     eutils = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
-    dois: set = set()
-    per_year: Dict[str, Dict[str, int]] = {}
-    for year in cfg.years:
-        query = pubmed_trial_query(cfg.terms, year)
-        found = safe_get_json(session, eutils + "esearch.fcgi", params={**base, "db": "pubmed", "term": query, "retmode": "json",
-                              "retmax": 0, "usehistory": "y"}, timeout=cfg.pubmed_timeout_seconds,
-                              max_attempts=cfg.pubmed_max_attempts, max_retry_after_seconds=60.0,
-                              request_label=f"PubMed trials {cfg.discipline} {year} esearch")
-        result = (found or {}).get("esearchresult") or {}
-        if "count" not in result:
-            logging.warning("PubMed trial lookup failed for %s %d; trials are classified from text only.", cfg.discipline, year)
+    found = safe_get_json(session, eutils + "esearch.fcgi", params={**base, "db": "pubmed", "term": query, "retmode": "json",
+                          "retmax": 0, "usehistory": "y"}, timeout=cfg.pubmed_timeout_seconds,
+                          max_attempts=cfg.pubmed_max_attempts, max_retry_after_seconds=60.0, request_label=f"{label} esearch")
+    result = (found or {}).get("esearchresult") or {}
+    if "count" not in result:
+        return None
+    count, dois = int(result.get("count") or 0), set()
+    for start in range(0, count, 500):
+        summary = safe_get_json(session, eutils + "esummary.fcgi", params={**base, "db": "pubmed", "retmode": "json",
+                                "query_key": result.get("querykey"), "WebEnv": result.get("webenv"), "retstart": start,
+                                "retmax": 500}, timeout=cfg.pubmed_timeout_seconds, max_attempts=cfg.pubmed_max_attempts,
+                                max_retry_after_seconds=60.0, request_label=f"{label} esummary {start}")
+        records = (summary or {}).get("result")
+        if not records:
             return None
-        count, with_doi = int(result.get("count") or 0), 0
-        for start in range(0, count, 500):
-            summary = safe_get_json(session, eutils + "esummary.fcgi", params={**base, "db": "pubmed", "retmode": "json",
-                                    "query_key": result.get("querykey"), "WebEnv": result.get("webenv"),
-                                    "retstart": start, "retmax": 500}, timeout=cfg.pubmed_timeout_seconds,
-                                    max_attempts=cfg.pubmed_max_attempts, max_retry_after_seconds=60.0,
-                                    request_label=f"PubMed trials {cfg.discipline} {year} esummary {start}")
-            records = (summary or {}).get("result")
-            if not records:
-                logging.warning("PubMed trial summaries failed for %s %d; trials are classified from text only.", cfg.discipline, year)
-                return None
-            for uid in records.get("uids", []):
-                doi = next((normalize_doi(a.get("value")) for a in records.get(uid, {}).get("articleids", []) if a.get("idtype") == "doi"), "")
-                if doi:
-                    dois.add(doi)
-                    with_doi += 1
-            time.sleep(cfg.pubmed_delay_seconds)
-        per_year[str(year)] = {"records": count, "with_doi": with_doi}
-        logging.info("PubMed trials %s %d: %d records, %d with a DOI", cfg.discipline, year, count, with_doi)
+        for uid in records.get("uids", []):
+            doi = next((normalize_doi(a.get("value")) for a in records.get(uid, {}).get("articleids", []) if a.get("idtype") == "doi"), "")
+            if doi:
+                dois.add(doi)
         time.sleep(cfg.pubmed_delay_seconds)
+    time.sleep(cfg.pubmed_delay_seconds)
+    return count, dois
+
+
+def fetch_pubmed_design_dois(cfg: "PipelineConfig", session: requests.Session, out_path: Path,
+                             designs: Sequence[str] = ("trial", *PUBMED_DESIGN_FILTERS)) -> Optional[Dict[str, List[str]]]:
+    """DOIs of the PubMed records that match the discipline's title terms, per design (trial publication types,
+    systematic reviews, case reports, animal-only MeSH, letters/editorials/comments, reviews), one query per design
+    and year. Writes ``out_path`` (JSON: queries, per-year counts, DOIs per design). Returns None if any query
+    failed, so a partial set is never used."""
+    out: Dict[str, List[str]] = {}
+    counts: Dict[str, Dict[str, Dict[str, int]]] = {}
+    for design in designs:
+        dois: set = set()
+        counts[design] = {}
+        for year in cfg.years:
+            got = _pubmed_query_dois(cfg, session, pubmed_design_query(cfg.terms, year, design), f"PubMed {design} {cfg.discipline} {year}")
+            if got is None:
+                logging.warning("PubMed %s lookup failed for %s %d; study design falls back to text rules.", design, cfg.discipline, year)
+                return None
+            counts[design][str(year)] = {"records": got[0], "with_doi": len(got[1])}
+            dois |= got[1]
+        out[design] = sorted(dois)
+        logging.info("PubMed %s %s: %d DOIs", design, cfg.discipline, len(dois))
     out_path.write_text(json.dumps({"generated": dt.date.today().isoformat(), "discipline": cfg.discipline,
-                                    "terms": list(cfg.terms), "publication_types": PUBMED_TRIAL_PUBTYPES,
-                                    "years": per_year, "dois": sorted(dois)}, indent=1) + "\n")
-    return sorted(dois)
+                                    "terms": list(cfg.terms), "trial_publication_types": PUBMED_TRIAL_PUBTYPES,
+                                    "filters": PUBMED_DESIGN_FILTERS, "years": counts, "dois": out}, indent=1) + "\n")
+    return out
+
+
+def fetch_pubmed_trial_dois(cfg: "PipelineConfig", session: requests.Session, out_path: Path) -> Optional[List[str]]:
+    """Trials only (kept for callers of the 2026-10 interface); writes the same JSON shape as before."""
+    got = fetch_pubmed_design_dois(cfg, session, out_path, designs=("trial",))
+    if got is None:
+        return None
+    data = json.loads(out_path.read_text())
+    data["dois"] = got["trial"]
+    out_path.write_text(json.dumps(data, indent=1) + "\n")
+    return got["trial"]
+
+
+def load_pubmed_design_dois(path: Path) -> Optional[Dict[str, List[str]]]:
+    try:
+        dois = json.loads(Path(path).read_text()).get("dois")
+    except Exception:
+        return None
+    if isinstance(dois, list):          # a trials-only file
+        return {"trial": dois}
+    return dois if isinstance(dois, dict) else None
 
 
 def load_pubmed_trial_dois(path: Path) -> Optional[List[str]]:
@@ -4640,10 +4743,13 @@ def extract_das_statements(xml_text: Any) -> Dict[str, Any]:
                     statements.append({"how": "p-sentence", "label": "unmarked DAS sentence", "text": sentence})
 
     body_text = _jats_text(root)
+    for parent in list(root.iter()):                 # citations of other trials are not a registration
+        for child in list(parent):
+            if isinstance(child.tag, str) and child.tag.rsplit("}", 1)[-1] == "ref-list":
+                parent.remove(child)
     flags = {
-        "mentions_trial_registration": bool(
-            re.search(r"\bNCT\d{8}\b|ISRCTN\d{8}|ChiCTR|clinicaltrials\.gov|PROSPERO|CRD42\d{6}", body_text)
-        ),
+        "flags_version": DAS_FLAGS_VERSION,
+        "mentions_trial_registration": fulltext_states_registration(_jats_text(root)),
         "mentions_github": "github.com" in body_text.lower(),
         "mentions_supplement": bool(re.search(r"supplementa(l|ry)", body_text, re.IGNORECASE)),
         "n_chars": len(body_text),
@@ -4929,6 +5035,11 @@ def run_das_audit(
         for pmcid in empty:
             del fetched[pmcid]
         logging.info("DAS audit: --das-audit-refetch-empty dropped %d cached full texts without a statement.", len(empty))
+    if cfg.das_audit_refresh_flags:
+        stale = das_stale_flag_records(fetched)
+        for pmcid in stale:
+            del fetched[pmcid]
+        logging.info("DAS audit: --das-audit-refresh-flags dropped %d cached full texts with flags before version %d.", len(stale), DAS_FLAGS_VERSION)
     sample_per_year: Optional[int] = None if cfg.das_audit_all else cfg.das_audit_sample_per_year
 
     def _resolve(batch: Sequence[str]) -> Optional[Dict[str, Dict[str, Any]]]:
@@ -5225,13 +5336,14 @@ def main() -> int:
     df = normalize_open_access_fields(df)
     df = apply_regex_extraction(df)
     df = apply_registration_flags(df)
-    trial_dois_path = paths.output_dir / PUBMED_TRIAL_DOIS_FILE
-    pubmed_trials = None
+    design_path = paths.output_dir / PUBMED_DESIGN_DOIS_FILE
+    pubmed_designs = None
     if not (cfg.disable_pubmed_trials or cfg.disable_api_enrich):
-        pubmed_trials = fetch_pubmed_trial_dois(cfg, session, trial_dois_path)
-    if pubmed_trials is None and trial_dois_path.exists():
-        pubmed_trials = load_pubmed_trial_dois(trial_dois_path)
-    df = apply_study_design_flags(df, pubmed_trials)
+        pubmed_designs = fetch_pubmed_design_dois(cfg, session, design_path)
+    for path in (design_path, paths.output_dir / PUBMED_TRIAL_DOIS_FILE):
+        if pubmed_designs is None and path.exists():
+            pubmed_designs = load_pubmed_design_dois(path)
+    df = apply_study_design_flags(df, pubmed_designs)
     df = apply_corpus_flag(df)
     df = apply_country_income_group(df, load_country_income_groups(cfg.country_income_csv))
 

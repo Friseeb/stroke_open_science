@@ -336,9 +336,11 @@ def derive_study_design(df: pd.DataFrame, source_dir: Optional[Path] = None) -> 
     try:
         import search_stroke_dois as pipeline
         dois = None
-        if source_dir is not None and (Path(source_dir) / pipeline.PUBMED_TRIAL_DOIS_FILE).exists():
-            dois = pipeline.load_pubmed_trial_dois(Path(source_dir) / pipeline.PUBMED_TRIAL_DOIS_FILE)
-            logging.info("Using %d PubMed trial DOIs from %s.", len(dois or []), source_dir)
+        for name in (pipeline.PUBMED_DESIGN_DOIS_FILE, pipeline.PUBMED_TRIAL_DOIS_FILE):
+            if dois is None and source_dir is not None and (Path(source_dir) / name).exists():
+                dois = pipeline.load_pubmed_design_dois(Path(source_dir) / name)
+                logging.info("Using PubMed design DOIs from %s (%s).", Path(source_dir) / name,
+                             ", ".join(f"{k} {len(v)}" for k, v in (dois or {}).items()))
         df = pipeline.apply_study_design_flags(df, dois)
         logging.info("Derived study design from title+abstract for %d rows.", len(df))
     except Exception as exc:  # pragma: no cover - defensive

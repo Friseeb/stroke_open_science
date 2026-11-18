@@ -182,8 +182,11 @@ python -m http.server 8000 --directory data/benchmarks/dashboard/site   # previe
    filters on the flag. `first_author_income_group` (`high` / `upper_middle` / `lower_middle` / `low`, blank if
    unknown) comes from `first_author_country` via `configs/country_income_groups.csv` (World Bank API
    classification fetched 2026-10-11, plus Taiwan, Jersey and the French overseas departments GF/GP/MQ/RE added by hand as `high`; override with `--country-income-csv`).
-   Study design (`apply_study_design_flags`): `study_design` (`trial` / `systematic_review` / `other`), `is_trial` and
-   `pubmed_trial`. A paper is a trial when PubMed indexes it with a trial publication type (`PUBMED_TRIAL_PUBTYPES`:
+   Study design (`apply_study_design_flags`): `study_design` (`trial` / `systematic_review` / `case_report` / `animal` /
+   `correspondence` / `review` / `other`, in that order of precedence; `other` = human primary research that is not a
+   trial), `is_trial` and `pubmed_trial`. Each class is PubMed's publication type or MeSH (`PUBMED_DESIGN_FILTERS`,
+   one query per design and year, DOIs in `pubmed_design_dois.json`; the older trials-only `pubmed_trial_dois.json`
+   still loads) united with a title rule; a text-only trial is dropped when PubMed or the title says animal study. A paper is a trial when PubMed indexes it with a trial publication type (`PUBMED_TRIAL_PUBTYPES`:
    randomized controlled trial, clinical trial and its phases, controlled / pragmatic / equivalence / adaptive trial,
    trial protocol) or its title and abstract describe one (`STUDY_DESIGN_PATTERNS`: randomised, trial, phase,
    placebo- or sham-controlled, blinded, randomly assigned, secondary analysis of a named trial); systematic reviews,
@@ -209,7 +212,10 @@ python -m http.server 8000 --directory data/benchmarks/dashboard/site   # previe
     `--das-audit-refetch-empty` drops cached full texts that yielded no statement so an improved extractor fetches
     them again (the newer record wins in `das_cache.jsonl`).
     Writes `das_pmcid`, `das_available`, `das_has_statement`, `das_primary`, `das_text`, and the whole-full-text
-    flags `das_mentions_github`, `das_mentions_supplement`, `das_mentions_trial_registration` (full-text code-sharing
+    flags `das_mentions_github`, `das_mentions_supplement`, `das_mentions_trial_registration` (flags version 2 since
+    2026-11: the article states its own registration, a registry identifier from any trial, review, OSF or preclinical
+    registry with a registration cue nearby, outside the reference list; version 1 matched a few registries anywhere.
+    Cached records keep the version they were fetched with; `--das-audit-refresh-flags` refetches the older ones) (full-text code-sharing
     and registration signals for the audited sample; abstract-based `github` / `registration_signal` undercount).
     Open-access full text only, so rates are optimistic relative to the whole corpus.
     - Extraction: `<sec sec-type="data-availability">`-style sections or DAS-like titles; `notes`/`fn`/`custom-meta`
@@ -331,7 +337,7 @@ pipeline needs the previous run's frames; it needs the caches.
 | `is_retracted` / `has_fulltext` | boolean | OpenAlex flags |
 | `reg_trial_registry` / `reg_prospero` / `reg_preregistration_wording` | boolean | Regex registration signals over title+abstract |
 | `registered_any` / `registration_signal` | boolean | Any regex registration signal (identical) |
-| `study_design` | str | `trial`, `systematic_review` or `other` (PubMed trial publication types ∪ title/abstract rule) |
+| `study_design` | str | `trial`, `systematic_review`, `case_report`, `animal`, `correspondence`, `review` or `other` (PubMed publication types/MeSH ∪ title/abstract rules) |
 | `is_trial` | boolean | Trial report or secondary analysis of a trial (the dashboard's Design filter) |
 | `pubmed_trial` | boolean | DOI is among PubMed's trial-type records for the discipline's title terms (NA when the lookup was skipped and no `pubmed_trial_dois.json` exists) |
 | `in_article_corpus` | boolean | Journal article/review with a DOI and OpenAlex metadata (type article/review + journal source); rows without metadata/DOI are out. Journal-name fallback only for frames with no metadata at all |

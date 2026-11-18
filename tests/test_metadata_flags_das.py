@@ -420,7 +420,7 @@ def test_corpus_flag_survives_standardize_dataframe():
 JATS_MARKED = """<?xml version="1.0"?>
 <article><front><article-meta><title-group><article-title>Trial</article-title></title-group></article-meta></front>
 <body>
-  <sec sec-type="methods"><title>Methods</title><p>We enrolled 120 patients with acute ischemic stroke (NCT01234567).</p></sec>
+  <sec sec-type="methods"><title>Methods</title><p>We enrolled 120 patients with acute ischemic stroke. The trial was registered at ClinicalTrials.gov (NCT01234567).</p></sec>
   <sec sec-type="results"><title>Results</title><p>Outcomes improved.</p></sec>
 </body>
 <back>
@@ -880,7 +880,7 @@ def test_high_impact_flags_are_recomputed_not_carried_over():
     ("Thrombectomy beyond 24 hours", "Placebo-controlled, double-blind design.", "article", "trial"),
     ("Tenecteplase versus alteplase: a systematic review and meta-analysis of randomised trials", "", "article", "systematic_review"),
     ("Network meta-analysis of antiplatelet regimens", "", "article", "systematic_review"),
-    ("Trials in acute stroke: an update", "", "review", "other"),
+    ("Trials in acute stroke: an update", "", "review", "review"),
     ("Outcomes after stroke in a national registry", "Randomized trials have shown benefit; we studied a registry. NCT01234567.", "article", "other"),
     ("Lesion network mapping of post-stroke depression", "", "article", "other"),
 ])
@@ -908,3 +908,62 @@ def test_pubmed_trial_query_restricts_title_terms_types_and_year():
     assert '"stroke"[Title] OR "transient ischemic attack"[Title]' in q
     assert '"Randomized Controlled Trial"[Publication Type]' in q and '"Clinical Trial Protocol"[Publication Type]' in q
     assert '"2021/01/01"[Date - Publication] : "2021/12/31"[Date - Publication]' in q
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Trial registration: ClinicalTrials.gov identifier NCT01234567.", True),
+    ("The protocol was registered in PROSPERO (CRD42020123456).", True),
+    ("This trial was registered at UMIN-CTR (UMIN000012345).", True),
+    ("Registered with the Clinical Research Information Service, KCT0001234.", True),
+    ("clinicaltrials.gov identifier: nct01234567", True),
+    ("Preregistered analysis plan: https://osf.io/abc12/", True),
+    ("Registered in the EU Clinical Trials Register, 2022-500123-12-00.", True),
+    ("The preclinical protocol was registered at preclinicaltrials.eu (PCTE0000123).", True),
+    ("In the earlier ESCAPE trial (NCT01778335), thrombectomy improved outcome.", False),
+    ("We followed the CONSORT statement; no identifiers are given.", False),
+])
+def test_fulltext_states_own_registration(text, expected):
+    assert pipeline.fulltext_states_registration(text) is expected
+
+
+def test_fulltext_registration_ignores_the_reference_list():
+    cited = ("<article><body><p>Outcome was the modified Rankin Scale.</p></body><back><ref-list><ref>"
+             "Smith A. A trial registered at ClinicalTrials.gov, NCT01234567. Stroke 2020.</ref></ref-list></back></article>")
+    own = cited.replace("<p>Outcome was", "<p>Trial registration: ClinicalTrials.gov NCT07654321. Outcome was")
+    assert pipeline.extract_das_statements(cited)["flags"]["mentions_trial_registration"] is False
+    out = pipeline.extract_das_statements(own)["flags"]
+    assert out["mentions_trial_registration"] is True and out["flags_version"] == pipeline.DAS_FLAGS_VERSION
+
+
+def test_stale_flag_records_are_the_old_successful_fetches():
+    fetched = {"PMC1": {"http": 200, "flags": {"mentions_trial_registration": True}},
+               "PMC2": {"http": 200, "flags": {"flags_version": pipeline.DAS_FLAGS_VERSION}},
+               "PMC3": {"http": 404}}
+    assert pipeline.das_stale_flag_records(fetched) == ["PMC1"]
+
+
+def test_study_design_classes_from_pubmed_and_text():
+    df = pd.DataFrame([
+        {"doi": "10.1/t", "title": "Outcomes after thrombectomy", "abstract": "", "work_type": "article"},
+        {"doi": "10.1/a", "title": "Remote conditioning after ischaemia", "abstract": "Animals were randomly assigned.", "work_type": "article"},
+        {"doi": "10.1/c", "title": "Basilar occlusion in a young woman", "abstract": "", "work_type": "article"},
+        {"doi": "", "title": "Stroke after COVID-19: a case report", "abstract": "", "work_type": "article"},
+        {"doi": "10.1/l", "title": "Thrombolysis in mild stroke", "abstract": "", "work_type": "article"},
+        {"doi": "10.1/r", "title": "Post-stroke depression", "abstract": "", "work_type": "article"},
+        {"doi": "", "title": "Stroke outcomes in a national registry", "abstract": "", "work_type": "article"},
+    ])
+    pubmed = {"trial": ["10.1/T"], "animal": ["10.1/a"], "case_report": ["10.1/c"], "correspondence": ["10.1/l"], "review": ["10.1/r"]}
+    out = pipeline.apply_study_design_flags(df, pubmed)
+    assert out["study_design"].tolist() == ["trial", "animal", "case_report", "case_report", "correspondence", "review", "other"]
+    assert out["is_trial"].tolist() == [True, False, False, False, False, False, False]
+    assert out["pubmed_trial"].tolist() == [True] + [False] * 6
+
+
+def test_pubmed_design_query_and_loader(tmp_path):
+    q = pipeline.pubmed_design_query(["stroke"], 2020, "case_report")
+    assert '"stroke"[Title]' in q and '"Case Reports"[Publication Type]' in q and '"2020/01/01"' in q
+    assert "animals[mh] NOT humans[mh]" in pipeline.pubmed_design_query(["stroke"], 2020, "animal")
+    old = tmp_path / "trials.json"; old.write_text('{"dois": ["10.1/a"]}')
+    new = tmp_path / "designs.json"; new.write_text('{"dois": {"trial": ["10.1/a"], "review": ["10.1/b"]}}')
+    assert pipeline.load_pubmed_design_dois(old) == {"trial": ["10.1/a"]}
+    assert pipeline.load_pubmed_design_dois(new)["review"] == ["10.1/b"]
