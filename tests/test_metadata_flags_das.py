@@ -895,6 +895,19 @@ def test_high_impact_flags_are_recomputed_not_carried_over():
     ("Reward learning in humans", "Stimuli were randomly assigned to conditions.", "article", "other"),
     ("Blood pressure after thrombectomy", "We analysed data from the NINDS tPA trial.", "article", "trial"),
     ("Lipids and outcome", "A total of 3124 subjects from the China Antihypertensive Trial in Acute Ischemic Stroke were included.", "article", "trial"),
+    # a secondary analysis of an observational source is not a trial; of a named trial it is
+    ("Secondary analysis of a stroke registry", "We followed a prospective observational cohort of 2,000 patients.", "article", "other"),
+    ("Incontinence after stroke: a secondary analysis of a cohort study", "", "article", "other"),
+    ("Noise and stroke: secondary analysis of the National Health Interview Survey, 2014", "", "article", "other"),
+    ("Secondary analysis of routinely collected hospital data on atrial fibrillation", "", "article", "other"),
+    ("Secondary analysis of ENCHANTED", "", "article", "trial"),
+    ("Secondary analysis of data from a cluster-randomised trial embedded in a stroke registry", "", "article", "trial"),
+    # a randomised order of stimuli is not a randomised trial, and Mendelian randomisation is not randomisation
+    ("Randomised order of brain images does not change ratings", "Healthy volunteers rated images.", "article", "other"),
+    ("Randomized presentation of stimuli in an fMRI experiment", "", "article", "other"),
+    ("Branched-chain amino acids and epilepsy: a Mendelian randomized study", "", "article", "other"),
+    ("Early mobilisation after stroke: a randomised study", "", "article", "trial"),
+    ("Randomized-order crossover trial of two walking aids", "", "article", "trial"),
 ])
 def test_study_design_from_title_and_abstract(title, abstract, work_type, expected):
     df = pipeline.apply_study_design_flags(pd.DataFrame([{"title": title, "abstract": abstract, "work_type": work_type}]))
@@ -941,6 +954,18 @@ def test_pubmed_trial_query_restricts_title_terms_types_and_year():
     ("Images were registered to MNI space and the maps are on OSF (https://osf.io/ab3cd).", False),
     ("The protocol was registered on the Open Science Framework (https://osf.io/abc12).", True),
     ("Hypotheses were preregistered at aspredicted.org (#12345).", True),
+    # flags version 4: a negated cue is not a cue
+    ("Our study was not preregistered. Materials are available at osf.io/abcde.", False),
+    ("This study was not pre-registered; data and code are at https://osf.io/abcde.", False),
+    ("No preregistration was made. Data: osf.io/abcde", False),
+    ("The analysis was not formally preregistered (materials: osf.io/abcde).", False),
+    ("This was an unregistered study; the data are on the OSF (osf.io/abcde).", False),
+    ("The study wasn't preregistered. Code: osf.io/abcde", False),
+    ("The study was not registered. A related trial is NCT01234567.", False),
+    ("Although not required, the study was preregistered at osf.io/abcde.", True),
+    ("The main study was preregistered (osf.io/abcde); the follow-up was not preregistered.", True),
+    ("Registration No NCT01234567 registered on 5 May 2015 at ClinicalTrials.gov.", True),
+    ("The study was not registered prospectively; it was registered retrospectively as ISRCTN12345678.", True),
 ])
 def test_fulltext_states_own_registration(text, expected):
     assert pipeline.fulltext_states_registration(text) is expected
@@ -953,6 +978,23 @@ def test_fulltext_registration_ignores_the_reference_list():
     assert pipeline.extract_das_statements(cited)["flags"]["mentions_trial_registration"] is False
     out = pipeline.extract_das_statements(own)["flags"]
     assert out["mentions_trial_registration"] is True and out["flags_version"] == pipeline.DAS_FLAGS_VERSION
+
+
+def test_fulltext_registration_reads_the_destination_of_a_link():
+    # flags version 4: the label says "ClinicalTrials.gov" and the identifier is only in the href
+    xml = ('<article xmlns:xlink="http://www.w3.org/1999/xlink"><body><p>The trial was registered at '
+           '<ext-link ext-link-type="uri" xlink:href="https://clinicaltrials.gov/ct2/show/NCT01234567">ClinicalTrials.gov</ext-link>.'
+           '</p></body><back><ref-list><ref>A registered trial: <ext-link xlink:href="https://clinicaltrials.gov/show/NCT09999999">'
+           'record</ext-link></ref></ref-list></back></article>')
+    root = pipeline.ET.fromstring(xml)
+    assert "NCT01234567" not in pipeline._jats_text(root)
+    with_links = pipeline._jats_text_with_links(root)
+    assert with_links.index("ClinicalTrials.gov") < with_links.index("NCT01234567") < with_links.index("A registered trial")
+    assert pipeline.extract_das_statements(xml)["flags"]["mentions_trial_registration"] is True
+    unlinked = xml.replace(' xlink:href="https://clinicaltrials.gov/ct2/show/NCT01234567"', "")
+    assert pipeline.extract_das_statements(unlinked)["flags"]["mentions_trial_registration"] is False   # the cited trial's link is ignored
+    shown = '<p xmlns:xlink="http://www.w3.org/1999/xlink">Data: <ext-link xlink:href="https://osf.io/abcde">https://osf.io/abcde</ext-link></p>'
+    assert pipeline._jats_text_with_links(pipeline.ET.fromstring(shown)).count("osf.io/abcde") == 1   # a shown address is not repeated
 
 
 def test_stale_flag_records_are_the_old_successful_fetches():

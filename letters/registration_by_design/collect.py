@@ -6,8 +6,8 @@
 PATH is a field's fully_enriched.csv from the 2026-10-13 benchmark run. Three steps, each resumable:
 1. PubMed design DOIs per field (search_stroke_dois.fetch_pubmed_design_dois): <out>/<field>_pubmed_design_dois.json
 2. The field's audited open-access full texts (das_available, das_pmcid) read again with the pipeline's extractor
-   (full-text flags version 3), plus the registry identifiers that carry a registration cue:
-   <out>/<field>_fulltext_v3.jsonl, one record per PMCID in das_cache format, so the records can also seed the
+   (full-text flags version 4), plus the registry identifiers that carry a registration cue:
+   <out>/<field>_fulltext_v4.jsonl, one record per PMCID in das_cache format, so the records can also seed the
    pipeline's das_cache.jsonl.
 3. ClinicalTrials.gov records (first submitted date, start date and whether it is actual or estimated) for every
    NCT number found in step 2: <out>/ctgov.jsonl
@@ -40,6 +40,11 @@ import search_stroke_dois as P  # noqa: E402
 
 YEARS = list(range(2015, 2026))
 FAILED_DAYS_LIMIT = 3
+
+
+def fulltext_path(out: Path, field: str) -> Path:
+    """The field's full-text records; the file name carries the version of the full-text rule."""
+    return out / f"{field}_fulltext_v{P.DAS_FLAGS_VERSION}.jsonl"
 
 
 def unavailable(rec: dict) -> bool:
@@ -78,7 +83,7 @@ def own_registry_ids(xml_text: str) -> list[str]:
         for child in list(parent):
             if isinstance(child.tag, str) and child.tag.rsplit("}", 1)[-1] == "ref-list":
                 parent.remove(child)
-    return P.fulltext_registry_ids(P._jats_text(root))
+    return P.fulltext_registry_ids(P._jats_text_with_links(root))
 
 
 def fetch_fulltext(session: requests.Session, pmcid: str) -> dict:
@@ -127,7 +132,7 @@ def audited_pmcids(frame: Path) -> list[str]:
 
 
 def collect_fulltext(field: str, frame: Path, out: Path, workers: int) -> None:
-    path = out / f"{field}_fulltext_v3.jsonl"
+    path = fulltext_path(out, field)
     cached = {}
     if path.exists():
         for rec in jsonl_records(path):
@@ -193,7 +198,7 @@ def collect_pubmed(field: str, out: Path, terms: list[str]) -> None:
 
 def collect_ctgov(out: Path) -> None:
     ids = set()
-    for path in out.glob("*_fulltext_v3.jsonl"):
+    for path in out.glob(fulltext_path(out, "*").name):
         for rec in jsonl_records(path):
             if isinstance(rec.get("registry_ids"), list):
                 ids.update(i for i in rec["registry_ids"] if isinstance(i, str) and i.startswith("NCT"))

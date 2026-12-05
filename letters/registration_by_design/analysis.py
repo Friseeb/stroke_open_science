@@ -7,6 +7,9 @@
 The first form reads the 2026-10-13 run frames and the collected files in DIR and writes tables and the figure to
 DIR/results/ and the blinded validation sheets (one per rater) with their key to DIR/validation/. The second form
 is run when both raters have filled their sheets: it writes DIR/results/validation_results.csv.
+
+The full-text outcome is a registration statement detected by the pipeline's rule (ft_reg). Whether the statement
+is the article's own registration is what the hand check measures.
 """
 from __future__ import annotations
 
@@ -31,7 +34,19 @@ FIELDS = ["stroke", "neurology", "neuroscience", "cardiology"]
 COLORS = {"stroke": "#d7263d", "neurology": "#2a78d6", "neuroscience": "#1baf7a", "cardiology": "#eda100"}
 PERIODS = {"2022-2025": (2022, 2025), "2015-2025": (2015, 2025)}   # 2022-2025 is the primary period
 REPORTED = ["trial", "other", "systematic_review", "case_report", "animal", "correspondence", "review"]
-SECONDARY_ANALYSIS = re.compile(r"secondary|post[- ]hoc|ancillary|sub-?study|subgroup|pooled|exploratory analysis", re.I)
+# Sensitivity analysis "trials without secondary analyses": a trial report is set aside when its title names a
+# secondary analysis, or its abstract describes the article as one. "Secondary prevention" or "subgroup" alone
+# do not count, and a primary report that mentions its own subgroup analyses is kept.
+_SECONDARY_KIND = r"(?:secondary|post[- ]?hoc|ancillary|exploratory|sub-?group|pooled|pre-?specified)"
+SECONDARY_ANALYSIS_TITLE = re.compile(
+    rf"\b{_SECONDARY_KIND} analys[ie]s\b|\bancillary stud(?:y|ies)\b|\bsub-?stud(?:y|ies)\b", re.I)
+SECONDARY_ANALYSIS_ABSTRACT = re.compile(
+    # the article describes itself: "this post hoc analysis", "we performed a prespecified secondary analysis"
+    r"\b(?:this|the present|the current|our|we (?:performed|conducted|did|report|present|undertook))"
+    rf"(?: [\w-]+){{0,4}}? (?:{_SECONDARY_KIND} (?:analys[ie]s|sub-?stud(?:y|ies))|ancillary stud(?:y|ies)|sub-?stud(?:y|ies))\b|"
+    # or names the trial the data come from: "secondary analysis of the ... trial" within one sentence
+    rf"\b{_SECONDARY_KIND} analys[ie]s (?:of|from|in|within|using)(?: [^\s.;]+){{0,8}} (?:randomi[sz]ed |controlled |clinical )*trials?\b",
+    re.I)
 # Neuroscience was retrieved by five title terms; "neural" also brings in neural-network papers from engineering.
 NEURAL_TITLE = re.compile(r"\bneural\b", re.I)
 OTHER_NEUROSCIENCE_TERMS = re.compile(r"neuroscien|brain|synap|neuroimag", re.I)
@@ -39,7 +54,14 @@ OTHER_NEUROSCIENCE_TERMS = re.compile(r"neuroscien|brain|synap|neuroimag", re.I)
 VALIDATION_CELLS = [("trial", True), ("trial", False), ("other", True), ("other", False)]
 VALIDATION_PER_FIELD = [13, 13, 12, 12]
 RATED = ["is_trial", "registration_stated", "original_human"]
+YEAR_STANDARDISED = "standardised to the corpus's publication years"
 Z = 1.959964
+
+
+def is_secondary_analysis(title: pd.Series, abstract: pd.Series) -> pd.Series:
+    """True where the title or the abstract says the article is a secondary analysis (see the patterns above)."""
+    return (title.fillna("").str.contains(SECONDARY_ANALYSIS_TITLE)
+            | abstract.fillna("").str.contains(SECONDARY_ANALYSIS_ABSTRACT))
 
 
 def wilson(k: int, n: int) -> tuple[float, float, float]:
@@ -111,7 +133,7 @@ def load_field(field: str, frame: Path, data: Path) -> pd.DataFrame:
     df["has_abstract"] = df.abstract.fillna("").str.len() >= 50
     df["abstract_reg"] = df.registration_signal.fillna("").str.lower().eq("true")
     latest = {}
-    for line in (data / f"{field}_fulltext_v3.jsonl").open():
+    for line in C.fulltext_path(data, field).open():
         try:
             rec = json.loads(line)
         except json.JSONDecodeError:
@@ -159,9 +181,12 @@ def rate_rows(df: pd.DataFrame, label: str) -> list[dict]:
 
 
 def weighted_rate(df: pd.DataFrame) -> pd.DataFrame:
-    """Full-text rate per field x design and period, with each year weighted by the design's articles that year
-    (the audit drew equal numbers per year, so the unweighted rate over-weights small years). Years are strata:
-    the interval is the normal approximation for a stratified proportion."""
+    """Full-text rate per field x design and period, standardised to the publication years of the field's whole
+    corpus: each year's audited rate is weighted by the number of articles of that design in the corpus that year,
+    with or without full text (the audit drew equal numbers per year, so the crude rate over-weights small years).
+    This is a standardisation, not a population estimate: it does not undo the selection of open-access articles
+    with full text in Europe PMC. Years are strata: the interval is the normal approximation for a stratified
+    proportion."""
     rows = []
     for (field, design), g in df.groupby(["field", "study_design"]):
         for period, (y0, y1) in PERIODS.items():
@@ -174,7 +199,7 @@ def weighted_rate(df: pd.DataFrame) -> pd.DataFrame:
             w = articles[years] / articles[years].sum()
             rate = float((w * audited.loc[years, "mean"]).sum())
             se = math.sqrt(float((w ** 2 * audited.loc[years, "mean"] * (1 - audited.loc[years, "mean"]) / audited.loc[years, "count"]).sum()))
-            rows.append({"analysis": "year-weighted", "field": field, "design": design, "period": period,
+            rows.append({"analysis": YEAR_STANDARDISED, "field": field, "design": design, "period": period,
                          "measure": "full_text", "articles": len(s), "n": int(audited.loc[years, "count"].sum()),
                          "rate": rate, "lo": max(0.0, rate - Z * se), "hi": min(1.0, rate + Z * se)})
     return pd.DataFrame(rows)
@@ -196,7 +221,13 @@ def abstract_rate_by_audit(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def prospective(df: pd.DataFrame, data: Path) -> pd.DataFrame:
+def registration_timing(df: pd.DataFrame, data: Path) -> pd.DataFrame:
+    """RQ4: among trial reports whose first stated identifier is an NCT number, whether the registry record was
+    first submitted in or before the calendar month of the study start date ("registered by the start month", the
+    main definition) and, as a supplementary stricter count, before that month. Month-level timing is not strict prospective registration: a trial
+    registered after enrolment began in the same month passes the first, and one registered days before enrolment
+    in the same month fails the second. Counted per trial report and per unique NCT number, because several
+    reports of one trial repeat the same answer."""
     path = data / "ctgov.jsonl"
     if not path.exists():
         raise ValueError(f"Missing ClinicalTrials.gov cache: {path}; run collect.py before analysis")
@@ -217,41 +248,48 @@ def prospective(df: pd.DataFrame, data: Path) -> pd.DataFrame:
     for field, g in trials.groupby("field"):
         for period, (y0, y1) in PERIODS.items():
             s = g[g.year.between(y0, y1)]
-            flags = []
-            first_nct = missing_record = missing_dates = missing_month = estimated = 0
+            reports = []                              # one row per trial report whose first identifier is an NCT number
             for ids in s.registry_ids.fillna(""):
                 first = ids.split("|", 1)[0]
                 if not re.fullmatch(r"NCT\d{8}", first):
                     continue
-                first_nct += 1
                 rec = ct.get(first)
                 if not rec or not (rec.get("http") == 200 or C.unavailable(rec)):
                     raise ValueError(f"Incomplete ClinicalTrials.gov collection for {first}; rerun collect.py before analysis")
-                if rec.get("http") != 200:
-                    missing_record += 1
-                    continue
+                row = {"nct": first, "status": "included", "by": False, "before": False, "estimated": False}
                 submitted, start = rec.get("first_submitted"), rec.get("start")
-                if not submitted or not start:
-                    missing_dates += 1
-                    continue
+                if rec.get("http") != 200:
+                    row["status"] = "missing_registry_record"
+                elif not submitted or not start:
+                    row["status"] = "missing_dates"
                 # RQ4 compares calendar months; year-only dates cannot determine the outcome.
-                if not all(isinstance(d, str) and re.fullmatch(r"\d{4}-(?:0[1-9]|1[0-2])(?:-\d{2})?", d)
-                           for d in (submitted, start)):
-                    missing_month += 1
-                    continue
-                try:
-                    for value in (submitted, start):
-                        dt.date.fromisoformat(value if len(value) == 10 else value + "-01")
-                except ValueError:
-                    raise ValueError(f"Invalid ClinicalTrials.gov date for {first}; refresh the record before analysis")
-                flags.append(submitted[:7] <= start[:7])
-                estimated += rec.get("start_type") == "ESTIMATED"
-            k, n = int(sum(flags)), len(flags)
-            p, lo, hi = wilson(k, n)
-            rows.append({"field": field, "period": period, "trials_with_nct": n, "prospective": k, "rate": p, "lo": lo, "hi": hi,
-                         "trials_first_identifier_nct": first_nct, "excluded_missing_registry_record": missing_record,
-                         "excluded_missing_dates": missing_dates, "excluded_missing_month_precision": missing_month,
-                         "included_with_estimated_start_date": int(estimated)})
+                elif not all(isinstance(d, str) and re.fullmatch(r"\d{4}-(?:0[1-9]|1[0-2])(?:-\d{2})?", d)
+                             for d in (submitted, start)):
+                    row["status"] = "missing_month_precision"
+                else:
+                    try:
+                        for value in (submitted, start):
+                            dt.date.fromisoformat(value if len(value) == 10 else value + "-01")
+                    except ValueError:
+                        raise ValueError(f"Invalid ClinicalTrials.gov date for {first}; refresh the record before analysis")
+                    row.update(by=submitted[:7] <= start[:7], before=submitted[:7] < start[:7],
+                               estimated=rec.get("start_type") == "ESTIMATED")
+                reports.append(row)
+            reports = pd.DataFrame(reports, columns=["nct", "status", "by", "before", "estimated"])
+            for unit, t in (("trial reports", reports), ("unique NCT numbers", reports.drop_duplicates("nct"))):
+                included = t[t.status == "included"]
+                n, k_by, k_before = len(included), int(included.by.sum()), int(included.before.sum())
+                p, lo, hi = wilson(k_by, n)
+                p_before, lo_before, hi_before = wilson(k_before, n)
+                rows.append({"field": field, "period": period, "unit": unit, "n": n,
+                             "registered_by_start_month": k_by, "rate": p, "lo": lo, "hi": hi,
+                             "registered_before_start_month": k_before, "rate_before": p_before,
+                             "lo_before": lo_before, "hi_before": hi_before,
+                             "first_identifier_nct": len(t),
+                             "excluded_missing_registry_record": int((t.status == "missing_registry_record").sum()),
+                             "excluded_missing_dates": int((t.status == "missing_dates").sum()),
+                             "excluded_missing_month_precision": int((t.status == "missing_month_precision").sum()),
+                             "included_with_estimated_start_date": int(included.estimated.sum())})
     return pd.DataFrame(rows)
 
 
@@ -291,7 +329,7 @@ def figure(df: pd.DataFrame, out: Path) -> None:
         ax.set_ylim(0, 100)
         ax.spines[["top", "right"]].set_visible(False)
         ax.tick_params(labelsize=8)
-    axes[0].set_ylabel("Registration stated in full text (%)", fontsize=9)
+    axes[0].set_ylabel("Registration statement detected in full text (%)", fontsize=9)
     axes[0].legend(frameon=False, fontsize=8, loc="center left")
     fig.tight_layout()
     for ext in ("png", "svg"):
@@ -301,28 +339,27 @@ def figure(df: pd.DataFrame, out: Path) -> None:
 def validation_sheets(df: pd.DataFrame, out: Path, seed: int = 2026) -> None:
     """The hand check: 200 audited full texts, 50 in each cell of design (trial, other research article) x
     registration flag, 13 / 13 / 12 / 12 from stroke, neurology, neuroscience and cardiology. Each rater gets the
-    same sheet without the classifier's output; the key holds the output and the sampling weights."""
-    def sample_stratum(population: pd.DataFrame, n: int, label: str, taken: set) -> pd.DataFrame:
-        """The first n articles in the stratum's seeded random order. The unit is the article within a field, so
-        an article listed under two fields is in both strata; ``taken`` holds the PMCIDs drawn from earlier
-        strata, which are skipped so that every article is rated once."""
-        order = population.sample(frac=1, random_state=seed)
-        order = order[~order.das_pmcid.isin(taken) & ~order.das_pmcid.duplicated()]
-        if len(order) < n:
-            raise ValueError(f"Validation stratum {label} needs {n} articles but contains {len(order)}; no smaller sample was substituted")
-        return order.head(n).assign(
+    same sheet without the classifier's output; the key holds the output and the sampling weights.
+
+    An article retrieved in more than one field is kept in the first of them (the order of FIELDS), with the
+    design it has there. Every article is then on exactly one list, the 16 lists do not overlap, the raters read
+    200 different articles and population / sample is the exact sampling weight."""
+    def sample_stratum(population: pd.DataFrame, n: int, label: str) -> pd.DataFrame:
+        """The first n articles in the stratum's seeded random order."""
+        if len(population) < n:
+            raise ValueError(f"Validation stratum {label} needs {n} articles but contains {len(population)}; no smaller sample was substituted")
+        return population.sample(frac=1, random_state=seed).head(n).assign(
             stratum=label, population_n=len(population), sample_n=n,
             sampling_fraction=n / len(population), sampling_weight=len(population) / n)
 
     a = df[df.audited & df.study_design.isin(["trial", "other"])]
+    a = a.assign(_field_order=a.field.map(FIELDS.index)).sort_values("_field_order", kind="stable")
+    a = a.drop_duplicates("das_pmcid").drop(columns="_field_order")
     parts = []
-    taken: set = set()
     for design, flag in VALIDATION_CELLS:
         for field, n in zip(FIELDS, VALIDATION_PER_FIELD):
             g = a[(a.field == field) & (a.study_design == design) & (a.ft_reg.astype(bool) == flag)]
-            part = sample_stratum(g, n, f"{field}_{design}_registration_{int(flag)}", taken)
-            taken.update(part.das_pmcid)
-            parts.append(part)
+            parts.append(sample_stratum(g, n, f"{field}_{design}_registration_{int(flag)}"))
     sample = pd.concat(parts).sample(frac=1, random_state=seed).reset_index(drop=True)
     sample["id"] = [f"V{i + 1:03d}" for i in range(len(sample))]
     sheet = sample[["id", "field", "das_pmcid", "doi", "year", "title"]].assign(
@@ -357,41 +394,71 @@ def kappa(a: np.ndarray, b: np.ndarray) -> float:
     return math.nan if pe == 1 else (po - pe) / (1 - pe)
 
 
-def _accuracy(test: np.ndarray, ref: np.ndarray, w: np.ndarray) -> dict:
-    """Sensitivity, specificity and predictive values of a yes/no rule against the reference, weighted."""
-    def share(num: np.ndarray, den: np.ndarray) -> float:
-        return float(w[num].sum() / w[den].sum()) if w[den].sum() else math.nan
-    return {"sensitivity": share(test & ref, ref), "specificity": share(~test & ~ref, ~ref),
-            "ppv": share(test & ref, test), "npv": share(~test & ~ref, ~test)}
+def _ratio(num: np.ndarray, den: np.ndarray) -> np.ndarray:
+    num, den = np.asarray(num, float), np.asarray(den, float)
+    return np.divide(num, den, out=np.full(np.broadcast(num, den).shape, np.nan), where=den > 0)
 
 
-def validation_estimates(d: pd.DataFrame) -> dict:
-    """Every validation estimate from one table (the sample, or a bootstrap resample of it). ``d`` holds the
-    classifier's output (is_trial, ft_reg, study_design), the reference (ref_*), both raters (r1_*, r2_*) and
-    the sampling weight."""
-    w = d.sampling_weight.to_numpy(float)
+def validation_strata(d: pd.DataFrame) -> pd.DataFrame:
+    """One row per sampling stratum: what the two rules say (the same for every article of a stratum, because the
+    strata are design x registration flag), the articles sampled (n), the articles they stand for (N) and how
+    many the reference answers yes to for each question."""
+    rows = []
+    for name, g in d.groupby("stratum", sort=True):
+        if g.is_trial.nunique() > 1 or g.ft_reg.nunique() > 1 or g.sampling_weight.nunique() > 1:
+            raise ValueError(f"Validation stratum {name} mixes rule outputs or sampling weights; the key was altered")
+        rows.append({"stratum": name, "trial": bool(g.is_trial.iloc[0]), "flag": bool(g.ft_reg.iloc[0]), "n": len(g),
+                     "N": float(g.sampling_weight.iloc[0]) * len(g), **{c: int(g[f"ref_{c}"].sum()) for c in RATED}})
+    return pd.DataFrame(rows)
+
+
+def validation_measures(strata: pd.DataFrame, share: dict) -> dict:
+    """Every weighted validation measure from the strata. ``share[question]`` is the share of each stratum the
+    reference answers yes to: one value per stratum (the estimate) or an array of draws x strata (the interval)."""
+    N, trial, flag = strata.N.to_numpy(float), strata.trial.to_numpy(bool), strata.flag.to_numpy(bool)
+
+    def accuracy(test: np.ndarray, yes_share: np.ndarray, mask: np.ndarray) -> dict:
+        yes, no = N * yes_share, N * (1 - yes_share)
+        tp, fn = yes[..., mask & test].sum(-1), yes[..., mask & ~test].sum(-1)
+        fp, tn = no[..., mask & test].sum(-1), no[..., mask & ~test].sum(-1)
+        return {"sensitivity": _ratio(tp, tp + fn), "specificity": _ratio(tn, tn + fp),
+                "ppv": _ratio(tp, tp + fp), "npv": _ratio(tn, tn + fn)}
+
+    everything = np.ones(len(strata), bool)
     out = {}
-    for name, value in _accuracy(d.is_trial.to_numpy(bool), d.ref_is_trial.to_numpy(bool), w).items():
+    for name, value in accuracy(trial, share["is_trial"], everything).items():
         out[("trial rule", "trials and other research articles", name)] = value
-    for group, mask in (("trials and other research articles", np.ones(len(d), bool)),
-                        ("trials", (d.study_design == "trial").to_numpy()),
-                        ("other research articles", (d.study_design == "other").to_numpy())):
-        for name, value in _accuracy(d.ft_reg.to_numpy(bool)[mask], d.ref_registration_stated.to_numpy(bool)[mask], w[mask]).items():
+    for group, mask in (("trials and other research articles", everything), ("trials", trial), ("other research articles", ~trial)):
+        for name, value in accuracy(flag, share["registration_stated"], mask).items():
             out[("registration rule", group, name)] = value
-    other = (d.study_design == "other").to_numpy()
-    out[("original research in humans", "other research articles", "share")] = (
-        float((w[other] * d.ref_original_human.to_numpy(bool)[other]).sum() / w[other].sum()) if w[other].sum() else math.nan)
-    for col in RATED:
-        out[("agreement between raters", col, "kappa")] = kappa(d[f"r1_{col}"].to_numpy(bool), d[f"r2_{col}"].to_numpy(bool))
+    out[("original research in humans", "other research articles", "share")] = _ratio(
+        (N * share["original_human"])[..., ~trial].sum(-1), N[~trial].sum())
+    # the share of articles that state their own registration, by the raters' reading, next to the rule's share
+    stated = {}
+    for group, mask in (("trials", trial), ("other research articles", ~trial)):
+        stated[group] = _ratio((N * share["registration_stated"])[..., mask].sum(-1), N[mask].sum())
+        out[("own registration stated, hand check", group, "share")] = stated[group]
+    out[("own registration stated, hand check", "trials minus other research articles", "difference")] = (
+        stated["trials"] - stated["other research articles"])
     return out
 
 
-def score_validation(folder: Path, n_boot: int = 2000, seed: int = 2026) -> pd.DataFrame:
-    """Accuracy of the two rules against the raters' reference, weighted back to the audited trials and other
-    research articles by the sampling weights; the share of other research articles that are original research
-    in humans; agreement between the raters. The reference is the raters' common answer, or, where they differ,
-    the answer they settle on in validation_consensus.csv (id plus the three rated columns). Intervals: 2.5th and
-    97.5th percentiles of a bootstrap that resamples articles within each sampling stratum."""
+def score_validation(folder: Path, n_draws: int = 10000, n_boot: int = 2000, seed: int = 2026) -> pd.DataFrame:
+    """Accuracy of the two rules against the raters' reference, weighted back by the sampling weights to the
+    de-duplicated set of audited trials and other research articles; the share of articles that state their own
+    registration by the raters' reading, next to the share the rule detects; the share of other research articles
+    that are original research in humans; agreement between the raters. All of these are pooled estimates for
+    that de-duplicated set (all fields and years together), not estimates for each field's corpus, where an
+    article retrieved in two fields is counted in both. The reference is the raters' common answer, or, where
+    they differ, the answer they settle on in validation_consensus.csv (id plus the three rated columns).
+
+    Intervals (lo, hi): expanded Jeffreys posterior-based uncertainty intervals. In each sampling stratum the
+    share of articles the reference answers yes to gets a Jeffreys posterior, Beta(yes + 0.5, no + 0.5).
+    ``n_draws`` draws from the strata are combined with the population sizes into each measure; the interval runs
+    from the 2.5th to the 97.5th percentile of the draws and is expanded to include the estimate, so it is neither
+    an ordinary 95% confidence interval nor an unchanged equal-tailed credible interval. Unlike a bootstrap of the
+    rated articles, it does not shrink to a single value when the raters find no error. Kappa describes the
+    sample: percentile bootstrap within strata."""
     key = pd.read_csv(folder / "validation_KEY.csv").set_index("id")
     r1, r2 = _answers(folder / "validation_rater1.csv"), _answers(folder / "validation_rater2.csv")
     if set(r1.index) != set(key.index) or set(r2.index) != set(key.index):
@@ -412,19 +479,35 @@ def score_validation(folder: Path, n_boot: int = 2000, seed: int = 2026) -> pd.D
             ref.loc[ids, col] = consensus.loc[ids, col]
     d = key.assign(is_trial=key.is_trial.astype(bool), ft_reg=key.ft_reg.astype(bool),
                    **{f"ref_{c}": ref[c] for c in RATED}, **{f"r1_{c}": r1[c] for c in RATED}, **{f"r2_{c}": r2[c] for c in RATED})
-    point = validation_estimates(d)
+    strata = validation_strata(d)
     rng = np.random.default_rng(seed)
-    groups = [g for _, g in d.groupby("stratum", sort=True)]
-    draws = {k: [] for k in point}
-    for _ in range(n_boot):
-        resample = pd.concat([g.iloc[rng.integers(0, len(g), len(g))] for g in groups])
-        for k, value in validation_estimates(resample).items():
-            draws[k].append(value)
+    n = strata.n.to_numpy(float)
+    point = validation_measures(strata, {c: strata[c].to_numpy(float) / n for c in RATED})
+    draws = validation_measures(strata, {c: rng.beta(strata[c].to_numpy(float) + 0.5, n - strata[c].to_numpy(float) + 0.5,
+                                                       size=(n_draws, len(strata))) for c in RATED})
     rows = []
     for (measure, group, statistic), value in point.items():
-        values = np.array(draws[(measure, group, statistic)], float)
-        lo, hi = (np.nanpercentile(values, [2.5, 97.5]) if np.isfinite(values).any() else (math.nan, math.nan))
-        rows.append({"measure": measure, "group": group, "statistic": statistic, "estimate": value, "lo": float(lo), "hi": float(hi)})
+        value, values = float(value), draws[(measure, group, statistic)]
+        lo, hi = (np.nanpercentile(values, [2.5, 97.5]) if np.isfinite(values).any() and math.isfinite(value) else (math.nan, math.nan))
+        rows.append({"measure": measure, "group": group, "statistic": statistic, "estimate": value,
+                     "lo": float(np.fmin(lo, value)), "hi": float(np.fmax(hi, value))})
+    N, trial, flag = strata.N.to_numpy(float), strata.trial.to_numpy(bool), strata.flag.to_numpy(bool)
+    for group, mask in (("trials", trial), ("other research articles", ~trial)):   # known exactly, so no interval
+        rows.append({"measure": "registration statement detected by the rule", "group": group, "statistic": "share",
+                     "estimate": float(_ratio(N[mask & flag].sum(), N[mask].sum())), "lo": math.nan, "hi": math.nan})
+    groups = [g for _, g in d.groupby("stratum", sort=True)]
+    for col in RATED:
+        a1, a2 = d[f"r1_{col}"].to_numpy(bool), d[f"r2_{col}"].to_numpy(bool)
+        boot = []
+        for _ in range(n_boot):
+            resample = pd.concat([g.iloc[rng.integers(0, len(g), len(g))] for g in groups])
+            boot.append(kappa(resample[f"r1_{col}"].to_numpy(bool), resample[f"r2_{col}"].to_numpy(bool)))
+        boot = np.array(boot, float)
+        lo, hi = np.nanpercentile(boot, [2.5, 97.5]) if np.isfinite(boot).any() else (math.nan, math.nan)
+        rows.append({"measure": "agreement between raters", "group": col, "statistic": "kappa",
+                     "estimate": kappa(a1, a2), "lo": float(lo), "hi": float(hi)})
+        rows.append({"measure": "agreement between raters", "group": col, "statistic": "articles the raters differed on",
+                     "estimate": int(differ[col].sum()), "lo": math.nan, "hi": math.nan})
     rows.append({"measure": "sample", "group": "articles rated", "statistic": "n", "estimate": len(d), "lo": math.nan, "hi": math.nan})
     rows.append({"measure": "sample", "group": "articles the raters differed on", "statistic": "n",
                  "estimate": int(differ.any(axis=1).sum()), "lo": math.nan, "hi": math.nan})
@@ -467,14 +550,14 @@ def main() -> None:
             trends.append({"field": field, "design": design, "measure": measure, "or_per_year": orr, "lo": lo, "hi": hi})
     pd.DataFrame(trends).to_csv(res / "trend_per_year.csv", index=False)
     registries(df).to_csv(res / "trial_registries.csv", index=False)
-    prospective(df, args.out).to_csv(res / "prospective_registration.csv", index=False)
+    registration_timing(df, args.out).to_csv(res / "registration_timing.csv", index=False)
 
     sens = []
     a = df.copy()
     a.loc[(a.study_design == "trial") & ~a.get("pubmed_trial", pd.Series(False, index=a.index)).fillna(False).astype(bool), "study_design"] = "trial_text_only"
     sens += rate_rows(a, "trials PubMed-typed only")
     b = df.copy()
-    b.loc[(b.study_design == "trial") & b.title.fillna("").str.contains(SECONDARY_ANALYSIS), "study_design"] = "trial_secondary"
+    b.loc[(b.study_design == "trial") & is_secondary_analysis(b.title, b.abstract), "study_design"] = "trial_secondary"
     sens += rate_rows(b, "trials without secondary analyses")
     # Retrieval was by title, so the articles brought in by "neural" alone are those whose title has "neural"
     # and none of the field's other terms (the frame keeps only the first matching query, not all of them).

@@ -27,7 +27,12 @@ def trial_frame(ids):
                          "registry_ids": ids})
 
 
-def test_prospective_uses_first_identifier_without_fallback(tmp_path):
+def timing(df, path, unit="trial reports", period="2022-2025"):
+    out = analysis.registration_timing(df, path)
+    return out[(out.unit == unit) & (out.period == period)].iloc[0]
+
+
+def test_timing_uses_first_identifier_without_fallback(tmp_path):
     write_jsonl(tmp_path / "ctgov.jsonl", [
         {"nct": "NCT00000001", "http": 200, "first_submitted": "2020-01-31", "start": "2020-01"},
         {"nct": "NCT00000002", "http": 200, "first_submitted": None, "start": "2020-01"},
@@ -40,68 +45,83 @@ def test_prospective_uses_first_identifier_without_fallback(tmp_path):
         "ISRCTN12345678|NCT00000001",  # A later NCT cannot create eligibility.
         "NCT00000002|NCT00000001",    # A later complete record cannot replace missing dates.
         "NCT00000003|NCT00000004",    # A later prospective trial cannot replace the first.
-        "NCT00000001",               # Same calendar month counts as prospective.
+        "NCT00000001",               # Same calendar month: registered by the start month, not before it.
         "NCT00000005",               # Year-only precision cannot answer a month-based question.
         "NCT00000006",               # Confirmed unavailable registry record is counted separately.
     ])
-    row = analysis.prospective(df, tmp_path).set_index("period").loc["2022-2025"]
-    assert row.trials_with_nct == 2
-    assert row.prospective == 1
-    assert row.rate == 0.5
-    assert row.trials_first_identifier_nct == 5
+    row = timing(df, tmp_path)
+    assert row["n"] == 2
+    assert row.registered_by_start_month == 1 and row.rate == 0.5
+    assert row.registered_before_start_month == 0 and row.rate_before == 0     # the stricter bound
+    assert row.first_identifier_nct == 5
     assert row.excluded_missing_dates == 1
     assert row.excluded_missing_registry_record == 1
     assert row.excluded_missing_month_precision == 1
 
 
-def test_prospective_rejects_legacy_unordered_ids(tmp_path):
+def test_timing_counts_a_trial_with_several_reports_once_per_unique_nct(tmp_path):
+    write_jsonl(tmp_path / "ctgov.jsonl", [
+        {"nct": "NCT00000001", "http": 200, "first_submitted": "2019-11-02", "start": "2020-01"},
+        {"nct": "NCT00000002", "http": 200, "first_submitted": "2020-06-01", "start": "2020-01"},
+        {"nct": "NCT00000003", "http": 404},
+    ])
+    df = trial_frame(["NCT00000001", "NCT00000001|NCT00000002", "NCT00000001", "NCT00000002", "NCT00000003", "NCT00000003"])
+    reports, trials = timing(df, tmp_path), timing(df, tmp_path, unit="unique NCT numbers")
+    assert (reports["n"], reports.registered_by_start_month, reports.registered_before_start_month) == (4, 3, 3)
+    assert (trials["n"], trials.registered_by_start_month, trials.registered_before_start_month) == (2, 1, 1)
+    assert (reports.first_identifier_nct, trials.first_identifier_nct) == (6, 3)
+    assert (reports.excluded_missing_registry_record, trials.excluded_missing_registry_record) == (2, 1)
+    assert trials.rate == 0.5 and reports.rate == 0.75
+
+
+def test_timing_rejects_legacy_unordered_ids(tmp_path):
     write_jsonl(tmp_path / "ctgov.jsonl", [])
     df = trial_frame(["NCT00000001"]).drop(columns="registry_ids_order")
     with pytest.raises(ValueError, match="article order.*collect.py"):
-        analysis.prospective(df, tmp_path)
+        analysis.registration_timing(df, tmp_path)
 
 
-def test_prospective_latest_failed_record_supersedes_old_success(tmp_path):
+def test_timing_latest_failed_record_supersedes_old_success(tmp_path):
     write_jsonl(tmp_path / "ctgov.jsonl", [
         {"nct": "NCT00000001", "http": 200, "first_submitted": "2020-01", "start": "2020-02"},
         {"nct": "NCT00000001", "http": 404},
     ])
-    row = analysis.prospective(trial_frame(["NCT00000001"]), tmp_path).iloc[0]
-    assert row.trials_with_nct == 0
+    row = timing(trial_frame(["NCT00000001"]), tmp_path)
+    assert row["n"] == 0
     assert row.excluded_missing_registry_record == 1
     assert math.isnan(row.rate)
 
 
 @pytest.mark.parametrize("records", [[], [{"nct": "NCT00000001", "http": 503}]])
-def test_prospective_incomplete_collection_is_not_reported_as_missing_data(tmp_path, records):
+def test_timing_incomplete_collection_is_not_reported_as_missing_data(tmp_path, records):
     write_jsonl(tmp_path / "ctgov.jsonl", records)
     with pytest.raises(ValueError, match="Incomplete ClinicalTrials.gov collection"):
-        analysis.prospective(trial_frame(["NCT00000001"]), tmp_path)
+        analysis.registration_timing(trial_frame(["NCT00000001"]), tmp_path)
 
 
-def test_prospective_counts_repeatedly_failed_records_and_estimated_start_dates(tmp_path):
+def test_timing_counts_repeatedly_failed_records_and_estimated_start_dates(tmp_path):
     write_jsonl(tmp_path / "ctgov.jsonl", [
         {"nct": "NCT00000001", "http": "error", "failed_days": ["2026-12-01", "2026-12-02", "2026-12-03"]},
         {"nct": "NCT00000002", "http": 200, "first_submitted": "2020-01-10", "start": "2020-03", "start_type": "ESTIMATED"},
         {"nct": "NCT00000003", "http": 200, "first_submitted": "2020-01-10", "start": "2020-03", "start_type": "ACTUAL"},
     ])
-    row = analysis.prospective(trial_frame(["NCT00000001", "NCT00000002", "NCT00000003"]), tmp_path).iloc[0]
+    row = timing(trial_frame(["NCT00000001", "NCT00000002", "NCT00000003"]), tmp_path)
     assert row.excluded_missing_registry_record == 1
-    assert row.trials_with_nct == 2 and row.prospective == 2
+    assert row["n"] == 2 and row.registered_by_start_month == 2
     assert row.included_with_estimated_start_date == 1
 
 
-def test_prospective_two_failed_days_is_still_an_incomplete_collection(tmp_path):
+def test_timing_two_failed_days_is_still_an_incomplete_collection(tmp_path):
     write_jsonl(tmp_path / "ctgov.jsonl", [{"nct": "NCT00000001", "http": "error", "failed_days": ["2026-12-01", "2026-12-02"]}])
     with pytest.raises(ValueError, match="Incomplete ClinicalTrials.gov collection"):
-        analysis.prospective(trial_frame(["NCT00000001"]), tmp_path)
+        analysis.registration_timing(trial_frame(["NCT00000001"]), tmp_path)
 
 
-def test_prospective_rejects_invalid_calendar_dates(tmp_path):
+def test_timing_rejects_invalid_calendar_dates(tmp_path):
     write_jsonl(tmp_path / "ctgov.jsonl", [{"nct": "NCT00000001", "http": 200,
                                            "first_submitted": "2025-01-99", "start": "2025-02-01"}])
     with pytest.raises(ValueError, match="Invalid ClinicalTrials.gov date"):
-        analysis.prospective(trial_frame(["NCT00000001"]), tmp_path)
+        analysis.registration_timing(trial_frame(["NCT00000001"]), tmp_path)
 
 
 def write_synthetic_frame(tmp_path):
@@ -124,7 +144,7 @@ def test_load_field_abstract_boundary_and_latest_fulltext_availability(tmp_path)
     success = lambda pmcid: {"pmcid": pmcid, "http": 200, "registry_ids": ["NCT00000001"],
                              "registry_ids_order": "article", "flags": {"mentions_trial_registration": True,
                                                                           "flags_version": analysis.P.DAS_FLAGS_VERSION}}
-    write_jsonl(tmp_path / "stroke_fulltext_v3.jsonl", [success("PMC1"), success("PMC2"),
+    write_jsonl(tmp_path / "stroke_fulltext_v4.jsonl", [success("PMC1"), success("PMC2"),
                                                        {"pmcid": "PMC1", "http": 404}])
     df = analysis.load_field("stroke", frame, tmp_path)
     assert df.has_abstract.tolist() == [False, True, True]
@@ -137,7 +157,7 @@ def test_load_field_abstract_boundary_and_latest_fulltext_availability(tmp_path)
 
 def test_load_field_full_text_that_failed_on_three_days_is_unavailable(tmp_path):
     frame = write_synthetic_frame(tmp_path)
-    write_jsonl(tmp_path / "stroke_fulltext_v3.jsonl", [
+    write_jsonl(tmp_path / "stroke_fulltext_v4.jsonl", [
         {"pmcid": "PMC1", "http": "error", "failed_days": ["2026-12-01", "2026-12-02", "2026-12-03"]},
         {"pmcid": "PMC2", "http": 404}])
     df = analysis.load_field("stroke", frame, tmp_path)
@@ -150,14 +170,14 @@ def test_load_field_full_text_that_failed_on_three_days_is_unavailable(tmp_path)
                                     [{"pmcid": "PMC1", "http": 200, "registry_ids": []}]])
 def test_load_field_incomplete_collection_cannot_be_called_unavailable(tmp_path, records):
     frame = write_synthetic_frame(tmp_path)
-    write_jsonl(tmp_path / "stroke_fulltext_v3.jsonl", records)
+    write_jsonl(tmp_path / "stroke_fulltext_v4.jsonl", records)
     with pytest.raises(ValueError, match="incomplete or invalid full-text collection"):
         analysis.load_field("stroke", frame, tmp_path)
 
 
 def test_load_field_skips_interrupted_append_after_confirmed_terminal_records(tmp_path):
     frame = write_synthetic_frame(tmp_path)
-    cache = tmp_path / "stroke_fulltext_v3.jsonl"
+    cache = tmp_path / "stroke_fulltext_v4.jsonl"
     write_jsonl(cache, [{"pmcid": "PMC1", "http": 404}, {"pmcid": "PMC2", "http": 410}])
     with cache.open("a") as handle:
         handle.write('{"pmcid":')
@@ -235,18 +255,26 @@ def test_validation_shortage_does_not_silently_shrink_sample(tmp_path):
     assert not out.exists()
 
 
-def test_validation_article_in_two_fields_is_rated_once(tmp_path):
+def test_validation_article_in_two_fields_is_on_the_first_fields_list_only(tmp_path):
     df = validation_population()
     cell = (df.study_design == "other") & df.ft_reg
-    shared = df[cell & (df.field == "stroke")].assign(field="cardiology")   # the same 26 full texts in both fields
-    df = pd.concat([df[~(cell & (df.field == "cardiology"))], shared], ignore_index=True)
+    # all 26 flagged "other" full texts of stroke were also retrieved in cardiology, 10 of them as trials there
+    shared = df[cell & (df.field == "stroke")].assign(field="cardiology")
+    shared.iloc[:10, shared.columns.get_loc("study_design")] = "trial"
+    shared.iloc[:10, shared.columns.get_loc("is_trial")] = True
+    df = pd.concat([shared, df], ignore_index=True)          # row order must not matter, only the order of the fields
     analysis.validation_sheets(df, tmp_path)
     key = pd.read_csv(tmp_path / "validation_KEY.csv")
     assert len(key) == 200 and key.das_pmcid.is_unique
-    cardiology = key[key.stratum == "cardiology_other_registration_1"]
-    assert len(cardiology) == 12
-    assert (cardiology.population_n == 26).all()      # the stratum is the field's own list, shared articles included
-    assert np.allclose(cardiology.sampling_weight, 26 / 12)
+    in_stroke = set(shared.das_pmcid)
+    assert not (set(key.das_pmcid[key.field == "cardiology"]) & in_stroke)       # never drawn as cardiology articles
+    assert (key.study_design[key.das_pmcid.isin(in_stroke)] == "other").all()   # they keep stroke's design class
+    # the lists do not overlap, so each stratum's own size is the exact basis of the weight
+    assert (key[key.stratum == "cardiology_other_registration_1"].population_n == 24).all()
+    assert (key[key.stratum == "cardiology_trial_registration_1"].population_n == 24).all()
+    assert (key[key.stratum == "stroke_other_registration_1"].population_n == 26).all()
+    assert np.allclose(key.sampling_weight, key.population_n / key.sample_n)
+    assert key.groupby("stratum").population_n.first().sum() == 400            # 16 lists of distinct articles
 
 
 def write_ratings(folder, key, answers1, answers2=None, consensus=None):
@@ -283,7 +311,42 @@ def test_validation_scoring_weights_the_sample_back_to_the_population(tmp_path):
     assert estimate("agreement between raters", "is_trial", "kappa") == 1
     assert estimate("sample", "articles the raters differed on", "n") == 0
     interval = out.loc[("trial rule", "trials and other research articles", "sensitivity")]
-    assert interval.lo <= 8 / 18 <= interval.hi
+    assert interval.lo < 8 / 18 < interval.hi
+    # own registration by the raters' reading: all 4 trials (8 articles) and 1 of 4 others (10 of 40 articles)
+    assert estimate("own registration stated, hand check", "trials", "share") == 1
+    assert estimate("own registration stated, hand check", "other research articles", "share") == pytest.approx(0.25)
+    assert estimate("own registration stated, hand check", "trials minus other research articles", "difference") == pytest.approx(0.75)
+    assert estimate("registration statement detected by the rule", "trials", "share") == 1
+    assert estimate("registration statement detected by the rule", "other research articles", "share") == 0
+    assert estimate("agreement between raters", "is_trial", "articles the raters differed on") == 0
+
+
+def test_validation_intervals_stay_informative_when_the_raters_find_no_error(tmp_path):
+    key = scoring_key()
+    answers = {f"V{i}": ("yes", "yes", "yes") for i in range(4)}
+    answers.update({f"V{i}": ("no", "no", "yes") for i in range(4, 8)})        # the raters agree with both rules everywhere
+    write_ratings(tmp_path, key, answers)
+    out = analysis.score_validation(tmp_path, n_boot=20).set_index(["measure", "group", "statistic"])
+    for k in (("trial rule", "trials and other research articles", "ppv"),
+              ("trial rule", "trials and other research articles", "sensitivity"),
+              ("registration rule", "trials and other research articles", "npv")):
+        assert out.loc[k, "estimate"] == 1 and out.loc[k, "hi"] == 1
+        assert out.loc[k, "lo"] < 0.95, k                                    # four articles cannot show a rule is perfect
+    # one missed trial among the heavily weighted "other" articles would halve sensitivity: the interval must say so
+    assert out.loc[("trial rule", "trials and other research articles", "sensitivity"), "lo"] < 0.5
+    stated = out.loc[("own registration stated, hand check", "other research articles", "share")]
+    assert stated.estimate == 0 and stated.lo == 0 and stated.hi > 0.05
+    rule = out.loc[("registration statement detected by the rule", "other research articles", "share")]
+    assert rule.estimate == 0 and math.isnan(rule.lo)
+
+
+def test_validation_scoring_rejects_a_key_whose_strata_mix_rule_outputs(tmp_path):
+    key = scoring_key()
+    key.loc[0, "ft_reg"] = False
+    answers = {f"V{i}": ("yes", "yes", "yes") for i in range(8)}
+    write_ratings(tmp_path, key, answers)
+    with pytest.raises(ValueError, match="mixes rule outputs"):
+        analysis.score_validation(tmp_path, n_boot=5)
 
 
 def test_validation_scoring_needs_the_agreed_answer_where_raters_differ(tmp_path):
@@ -317,7 +380,25 @@ def test_year_weighted_rate_uses_each_years_articles_and_covers_the_primary_peri
     assert set(out.index) == {"2022-2025", "2015-2025"}
     row = out.loc["2022-2025"]
     assert row.rate == pytest.approx((100 * 0.5 + 300 * 0.1) / 400)      # unweighted would be 6 / 20
-    assert row.lo < row.rate < row.hi and row.n == 20 and row.articles == 400
+    assert row.lo < row.rate < row.hi and row["n"] == 20 and row.articles == 400
+    assert row.analysis == analysis.YEAR_STANDARDISED
+
+
+@pytest.mark.parametrize("title,abstract,secondary", [
+    ("Secondary prevention after stroke: a randomised trial", "Patients were randomly assigned to two groups.", False),
+    ("Thrombectomy in the late window: a randomised trial", "Prespecified subgroup analyses showed no heterogeneity. The trial was stopped early.", False),
+    ("Pooled cohort equations and stroke risk in a randomised trial population", "", False),
+    ("An exploratory randomised study of mirror therapy", "This exploratory study randomised 40 patients.", False),
+    ("Blood pressure and outcome: a post hoc analysis of the ENCHANTED trial", "", True),
+    ("Sex differences in a thrombolysis trial: prespecified subgroup analysis", "", True),
+    ("The ABC imaging substudy", "", True),
+    ("Blood pressure variability and outcome after thrombolysis", "This is a prespecified secondary analysis of the ENCHANTED trial.", True),
+    ("Blood pressure variability and outcome after thrombolysis", "In this post-hoc analysis, 2,000 participants were included.", True),
+    ("Blood pressure variability and outcome after thrombolysis", "We performed an exploratory analysis of data from a randomized trial.", True),
+    ("Blood pressure variability and outcome after thrombolysis", "Design: secondary analysis of the ABC randomized controlled trial.", True),
+])
+def test_secondary_analyses_are_named_by_the_title_or_by_the_abstracts_own_description(title, abstract, secondary):
+    assert analysis.is_secondary_analysis(pd.Series([title]), pd.Series([abstract])).iloc[0] == secondary
 
 
 def test_abstract_rate_is_compared_between_audited_and_other_articles():
@@ -356,7 +437,7 @@ def test_analysis_and_scoring_run_end_to_end_on_synthetic_frames(tmp_path, monke
                   "das_pmcid": None, "term": field} for j in range(10)]
         frame = tmp_path / f"{field}.csv"
         pd.DataFrame(rows).to_csv(frame, index=False)
-        write_jsonl(tmp_path / f"{field}_fulltext_v3.jsonl", records)
+        write_jsonl(tmp_path / f"{field}_fulltext_v4.jsonl", records)
         (tmp_path / f"{field}_pubmed_design_dois.json").write_text(json.dumps(
             {"dois": {k: [] for k in {"trial", *analysis.P.PUBMED_DESIGN_FILTERS}}}))
         args += ["--frame", f"{field}={frame}"]
@@ -365,12 +446,12 @@ def test_analysis_and_scoring_run_end_to_end_on_synthetic_frames(tmp_path, monke
     analysis.main()
     res = tmp_path / "results"
     for name in ("rates_by_design.csv", "difference_trial_minus_other.csv", "trend_per_year.csv", "trial_registries.csv",
-                 "prospective_registration.csv", "sensitivity.csv", "abstract_rate_audited_vs_not.csv", "design_counts.csv",
+                 "registration_timing.csv", "sensitivity.csv", "abstract_rate_audited_vs_not.csv", "design_counts.csv",
                  "figure_registration_by_design.png"):
         assert (res / name).exists(), name
     labels = set(pd.read_csv(res / "sensitivity.csv").analysis)
     assert labels == {"trials PubMed-typed only", "trials without secondary analyses",
-                      "neuroscience without neural-only titles", "year-weighted"}
+                      "neuroscience without neural-only titles", analysis.YEAR_STANDARDISED}
     diff = pd.read_csv(res / "difference_trial_minus_other.csv")
     assert len(diff) == 16
     assert (diff[diff.measure == "full_text"].trial_minus_other == 0).all()   # equal full-text rates by construction
@@ -388,3 +469,6 @@ def test_analysis_and_scoring_run_end_to_end_on_synthetic_frames(tmp_path, monke
     scored = pd.read_csv(res / "validation_results.csv").set_index(["measure", "group", "statistic"])
     assert scored.loc[("registration rule", "other research articles", "ppv"), "estimate"] == 1
     assert scored.loc[("trial rule", "trials and other research articles", "sensitivity"), "estimate"] == 1
+    assert scored.loc[("registration rule", "other research articles", "ppv"), "lo"] < 1     # 50 articles, no error seen
+    timing = pd.read_csv(res / "registration_timing.csv")
+    assert set(timing.unit) == {"trial reports", "unique NCT numbers"}

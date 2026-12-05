@@ -239,7 +239,9 @@ STUDY_DESIGN_PATTERNS: Dict[str, "re.Pattern[str]"] = {
         re.IGNORECASE,
     ),
     "trial_title": re.compile(
-        r"\brandomi[sz]ed\b|"
+        # not Mendelian randomisation, and not a randomised order of stimuli or tests
+        r"(?<!mendelian )\brandomi[sz]ed\b(?![- ](?:orders?|ordering|sequences?|presentation|stimul(?:i|us)|blocks?|"
+        r"intervals?|positions?|locations?|timing|images|words|pictures|items)\b)|"
         # "trial" as one repetition of an experiment is not a clinical trial: single-trial EEG, trial-by-trial
         # variability, inter-trial interval, trial-and-error learning, time trial
         r"(?<!single[- ])(?<!inter[- ])(?<!intra[- ])(?<!across[- ])(?<!multi[- ])(?<!per[- ])(?<!time[- ])"
@@ -249,7 +251,11 @@ STUDY_DESIGN_PATTERNS: Dict[str, "re.Pattern[str]"] = {
         # a phase number counts when a trial word follows within four words (not sleep phase 2 or phase II metabolism)
         r"\bphase\s?(?:I{1,3}|IV|[1-4])[ab]?\b"
         r"(?=(?:[\s,/\u2013-]+[\w-]+){0,4}?[\s,/\u2013-]+(?:trials?|stud(?:y|ies)|dose|safety|results)\b)|"
-        r"placebo[- ]controlled|double[- ]blind|single[- ]blind|open[- ]label|sham[- ]controlled|\bsecondary analysis of\b",
+        r"placebo[- ]controlled|double[- ]blind|single[- ]blind|open[- ]label|sham[- ]controlled|"
+        # a secondary analysis counts unless its source is named as observational (a registry, cohort, survey, ...)
+        r"\bsecondary analysis of\b(?!(?: [\w'\u2019-]+){0,6}? (?:registr(?:y|ies)|cohorts?|surveys?|databases?|audits?|"
+        r"biobanks?|claims|records|administrative|routine(?:ly)?|population-based|observational|cross-sectional|"
+        r"case[- ]control|longitudinal|qualitative|interviews?)\b)",
         re.IGNORECASE,
     ),
     "trial_abstract": re.compile(
@@ -453,7 +459,10 @@ DAS_FULLTEXT_FLAG_COLS = ["das_mentions_github", "das_mentions_supplement", "das
 # Version 3 (2026-12) removes two things version 2 counted that are not registrations: Dutch ethics-committee
 # numbers (NL59786.018.16 is not the trial-register number NL5978) and OSF links to data or code that sit near a
 # word like "registry" (an OSF link now needs a cue about preregistration, FULLTEXT_OSF_CUE_RE).
-DAS_FLAGS_VERSION = 3
+# Version 4 (2026-12) adds two things: a negated cue is not a cue ("not preregistered", "no registration",
+# "unregistered": FULLTEXT_NEGATED_CUE_RE), and the destination of a link is read with its label, because a
+# registry link often shows "ClinicalTrials.gov" while the identifier is only in the href (_jats_text_with_links).
+DAS_FLAGS_VERSION = 4
 FULLTEXT_REGISTRY_ID_RE = re.compile(
     r"NCT\s?0\d{7}|ISRCTN\s?\d{8}|ChiCTR[-\w]*\d{6,}|ACTRN\s?\d{14}|CTRI/\d{4}/\d{2,3}/\d{5,6}|IRCT\w*\d{6,}|"
     r"UMIN\s?\d{9}|DRKS\s?\d{8}|jRCT\w*\d{6,}|KCT\s?\d{7}|TCTR\d{11}|PACTR\d{15}|"
@@ -476,15 +485,26 @@ FULLTEXT_OSF_CUE_RE = re.compile(
 )
 
 
+# A negated cue is not a cue: "was not preregistered", "no formal registration", "without preregistration",
+# "unregistered". Up to two plain words may stand between the negation and the cue.
+FULLTEXT_NEGATED_CUE_RE = re.compile(
+    r"(?:\b(?:not|no|never|without|nor|neither)\b|n['\u2019]t\b)(?:\s+[A-Za-z-]+){0,2}\s+(?:pre-?)?regist\w*|"
+    r"\b(?:non|un)-?(?:pre-?)?regist\w*",
+    re.IGNORECASE,
+)
+
+
 def fulltext_registry_ids(text: str) -> List[str]:
     """Registry identifiers the text states as its own registration, in text order and deduplicated (upper case,
-    no spaces): an identifier with a registration cue within 250 characters before it or 80 after."""
+    no spaces): an identifier with a registration cue within 250 characters before it or 80 after. Negated cues
+    are removed from that window first."""
     text = text or ""
     ids: List[str] = []
     seen: set = set()
     for match in FULLTEXT_REGISTRY_ID_RE.finditer(text):
         cue = FULLTEXT_OSF_CUE_RE if match.group(0).lower().startswith("osf.io") else FULLTEXT_REGISTRATION_CUE_RE
-        if cue.search(text[max(0, match.start() - 250): match.end() + 80]):
+        window = FULLTEXT_NEGATED_CUE_RE.sub(" ", text[max(0, match.start() - 250): match.end() + 80])
+        if cue.search(window):
             identifier = re.sub(r"\s", "", match.group(0)).upper()
             if identifier not in seen:
                 seen.add(identifier)
@@ -4716,6 +4736,27 @@ def _jats_text(element: ET.Element) -> str:
     return WS_RE.sub(" ", " ".join(element.itertext())).strip()
 
 
+def _jats_text_with_links(element: ET.Element) -> str:
+    """The element's text with the destination of each link after its label, when the label does not already
+    show it: "registered at <ext-link xlink:href=".../NCT01234567">ClinicalTrials.gov</ext-link>" names the
+    identifier only in the href."""
+    parts: List[str] = []
+
+    def walk(node: ET.Element) -> None:
+        if node.text:
+            parts.append(node.text)
+        for child in node:
+            walk(child)
+            if child.tail:
+                parts.append(child.tail)
+        href = next((value for name, value in node.attrib.items() if name.rsplit("}", 1)[-1] == "href"), "")
+        if href and href not in "".join(node.itertext()):
+            parts.append(href)
+
+    walk(element)
+    return WS_RE.sub(" ", " ".join(parts)).strip()
+
+
 def extract_das_statements(xml_text: Any) -> Dict[str, Any]:
     """Pull data/code-availability statements out of a JATS XML document.
 
@@ -4796,7 +4837,7 @@ def extract_das_statements(xml_text: Any) -> Dict[str, Any]:
                 parent.remove(child)
     flags = {
         "flags_version": DAS_FLAGS_VERSION,
-        "mentions_trial_registration": fulltext_states_registration(_jats_text(root)),
+        "mentions_trial_registration": fulltext_states_registration(_jats_text_with_links(root)),
         "mentions_github": "github.com" in body_text.lower(),
         "mentions_supplement": bool(re.search(r"supplementa(l|ry)", body_text, re.IGNORECASE)),
         "n_chars": len(body_text),
