@@ -189,7 +189,10 @@ python -m http.server 8000 --directory data/benchmarks/dashboard/site   # previe
    still loads) united with a title rule; a text-only trial is dropped when PubMed or the title says animal study. A paper is a trial when PubMed indexes it with a trial publication type (`PUBMED_TRIAL_PUBTYPES`:
    randomized controlled trial, clinical trial and its phases, controlled / pragmatic / equivalence / adaptive trial,
    trial protocol) or its title and abstract describe one (`STUDY_DESIGN_PATTERNS`: randomised, trial, phase,
-   placebo- or sham-controlled, blinded, randomly assigned, secondary analysis of a named trial); systematic reviews,
+   placebo- or sham-controlled, blinded, randomly assigned, secondary analysis of a named trial; since 2026-12 not
+   "trial" as one repetition of an experiment (single-trial, trial-by-trial), phases that are not trial phases (sleep
+   phase 2, phase II cardiac rehabilitation) or a randomised order of stimuli or tests, which moved 0.3% of stroke
+   trials and 1.6% of neuroscience trials to `other` in a title-and-abstract check); systematic reviews,
    meta-analyses, OpenAlex reviews, letters and animal studies are not. The PubMed side is one esearch per year on the
    discipline's title terms restricted to those types, plus esummary pages for the DOIs (a few thousand records per field;
    written to `pubmed_trial_dois.json` in the output dir and reused when the lookup is skipped: `--disable-pubmed-trials`,
@@ -215,6 +218,9 @@ python -m http.server 8000 --directory data/benchmarks/dashboard/site   # previe
     flags `das_mentions_github`, `das_mentions_supplement`, `das_mentions_trial_registration` (flags version 2 since
     2026-11: the article states its own registration, a registry identifier from any trial, review, OSF or preclinical
     registry with a registration cue nearby, outside the reference list; version 1 matched a few registries anywhere.
+    Version 3 since 2026-12 no longer counts Dutch ethics-committee numbers (NL59786.018.16) or OSF links without a
+    cue about preregistration (`FULLTEXT_OSF_CUE_RE`), because OSF links mostly point to data and code;
+    `fulltext_registry_ids` returns the identifiers the rule accepts, in text order.
     Cached records keep the version they were fetched with; `--das-audit-refresh-flags` refetches the older ones) (full-text code-sharing
     and registration signals for the audited sample; abstract-based `github` / `registration_signal` undercount).
     Open-access full text only, so rates are optimistic relative to the whole corpus.

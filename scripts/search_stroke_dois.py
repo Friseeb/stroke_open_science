@@ -229,6 +229,9 @@ REGISTRATION_FLAG_COLS = [f"reg_{name}" for name in REGISTRY_PATTERNS] + ["regis
 # reviews and meta-analyses are classed first, so a meta-analysis of randomised trials is not a trial, and
 # OpenAlex reviews are never trials. Registry numbers are deliberately not used, so registration rates by design
 # are not circular.
+_NOT_STIMULI = "".join(f"(?<!{noun} )" for noun in (
+    "order", "orders", "sequence", "sequences", "stimuli", "stimulus", "trials", "conditions", "blocks", "presentation",
+    "items", "position", "positions", "location", "locations", "timing", "intervals", "images", "words", "pictures"))
 STUDY_DESIGN_PATTERNS: Dict[str, "re.Pattern[str]"] = {
     "systematic_review_title": re.compile(
         r"systematic (?:literature )?review|meta-?analy|meta-?regression|umbrella review|scoping review|"
@@ -236,20 +239,37 @@ STUDY_DESIGN_PATTERNS: Dict[str, "re.Pattern[str]"] = {
         re.IGNORECASE,
     ),
     "trial_title": re.compile(
-        r"\brandomi[sz]ed\b|\btrial\b|\bRCTs?\b|\bphase\s?(?:I{1,3}|IV|[1-4])[ab]?\b|placebo[- ]controlled|"
-        r"double[- ]blind|single[- ]blind|open[- ]label|sham[- ]controlled|\bsecondary analysis of\b",
+        r"\brandomi[sz]ed\b|"
+        # "trial" as one repetition of an experiment is not a clinical trial: single-trial EEG, trial-by-trial
+        # variability, inter-trial interval, trial-and-error learning, time trial
+        r"(?<!single[- ])(?<!inter[- ])(?<!intra[- ])(?<!across[- ])(?<!multi[- ])(?<!per[- ])(?<!time[- ])"
+        r"(?<!trial[- ]by[- ])(?<!trial[- ]to[- ])\btrial\b"
+        r"(?![- ](?:by|to)[- ]trial|[- ]and[- ]error|[- ]wise|[- ]averaged|[- ]unique)|"
+        r"\bRCTs?\b|"
+        # a phase number counts when a trial word follows within four words (not sleep phase 2 or phase II metabolism)
+        r"\bphase\s?(?:I{1,3}|IV|[1-4])[ab]?\b"
+        r"(?=(?:[\s,/\u2013-]+[\w-]+){0,4}?[\s,/\u2013-]+(?:trials?|stud(?:y|ies)|dose|safety|results)\b)|"
+        r"placebo[- ]controlled|double[- ]blind|single[- ]blind|open[- ]label|sham[- ]controlled|\bsecondary analysis of\b",
         re.IGNORECASE,
     ),
     "trial_abstract": re.compile(
-        r"\b(?:were|was|been|are|is) randomly (?:assigned|allocated)|\brandomly (?:assigned|allocated) (?:to|in|into|\d)|"
-        r"\b(?:were|was|been) randomi[sz]ed\b|\bwe randomi[sz]ed\b|\bunderwent randomi[sz]ation\b|"
+        # people are randomised in a trial; in an experiment it is the stimuli, their order or the repetitions
+        rf"\b(?=(?:were|was|been|are|is) randomly (?:assigned|allocated)){_NOT_STIMULI}(?:were|was|been|are|is) randomly (?:assigned|allocated)|"
+        rf"\b(?=randomly (?:assigned|allocated) (?:to|in|into|\d)){_NOT_STIMULI}(?<!were )(?<!was )(?<!been )(?<!are )(?<!is )"
+        r"randomly (?:assigned|allocated) (?:to|in|into|\d)|"
+        rf"\b(?=(?:were|was|been) randomi[sz]ed\b){_NOT_STIMULI}(?:were|was|been) randomi[sz]ed\b|"
+        r"\bwe randomi[sz]ed\b(?! (?:the )?(?:order|sequence|stimuli|trials|presentation|conditions|blocks)\b)|"
+        r"\bunderwent randomi[sz]ation\b|"
         r"\bplacebo[- ]controlled\b|\bsham[- ]controlled\b|\bdouble[- ]blind(?:ed)?\b|"
         r"\bwill be randomi[sz]ed\b|\bwill be randomly (?:assigned|allocated)|"
         # secondary analyses: the data come from a named trial
         r"\b(?:secondary|post[- ]hoc|ancillary|exploratory|pre-?specified|subgroup) (?:analysis|analyses|study) (?:of|from|in|within|using)"
         r"(?: \S+){0,8} (?:randomi[sz]ed |controlled |clinical )*trials?\b|"
         r"\b(?:patients|participants|subjects|data|individuals) (?:from|enrolled in|randomi[sz]ed in|included in|in) (?:the |a |two |three )?"
-        r"(?:\S+ ){0,5}(?:randomi[sz]ed |controlled |clinical )*trials?\b",
+        r"(?:\S+ ){0,5}(?:randomi[sz]ed |controlled |clinical )*"
+        # not the repetitions of an experiment ("data from 200 trials", "participants in each trial") or a court
+        r"(?<!each )(?<!every )(?<!single )(?<!correct )(?<!incorrect )(?<!error )(?<!criminal )"
+        r"(?<! \d\d )(?<! \d\d\d )(?<! \d\d\d\d )trials?\b",
         re.IGNORECASE,
     ),
     # never trials whatever they say: correspondence about a trial, animal studies, case reports
@@ -430,11 +450,14 @@ DAS_FULLTEXT_FLAG_COLS = ["das_mentions_github", "das_mentions_supplement", "das
 # a registry identifier (trial registries, PROSPERO, OSF / AsPredicted, preclinical registries) with a registration
 # cue within 250 characters before it or 80 after, outside the reference list, case-insensitive. Version 1 matched
 # NCT/ISRCTN/ChiCTR/PROSPERO strings anywhere (cited trials included) and missed most other registries.
-DAS_FLAGS_VERSION = 2
+# Version 3 (2026-12) removes two things version 2 counted that are not registrations: Dutch ethics-committee
+# numbers (NL59786.018.16 is not the trial-register number NL5978) and OSF links to data or code that sit near a
+# word like "registry" (an OSF link now needs a cue about preregistration, FULLTEXT_OSF_CUE_RE).
+DAS_FLAGS_VERSION = 3
 FULLTEXT_REGISTRY_ID_RE = re.compile(
     r"NCT\s?0\d{7}|ISRCTN\s?\d{8}|ChiCTR[-\w]*\d{6,}|ACTRN\s?\d{14}|CTRI/\d{4}/\d{2,3}/\d{5,6}|IRCT\w*\d{6,}|"
     r"UMIN\s?\d{9}|DRKS\s?\d{8}|jRCT\w*\d{6,}|KCT\s?\d{7}|TCTR\d{11}|PACTR\d{15}|"
-    r"EudraCT\s*(?:No\.?|number)?\s*:?\s*\d{4}-\d{6}-\d{2}|\b20\d{2}-5\d{5}-\d{2}-00\b|NTR\s?\d{4,}|\bNL\d{4,}\b|"
+    r"EudraCT\s*(?:No\.?|number)?\s*:?\s*\d{4}-\d{6}-\d{2}|\b20\d{2}-5\d{5}-\d{2}-00\b|NTR\s?\d{4,}|\bNL\d{4,}\b(?!\.\d)|"
     r"SLCTR/\d{4}/\d{3}|RBR-\w{6,}|CRD\s?42\d{6,}|INPLASY\d{6,}|researchregistry\d{3,}|"
     r"osf\.io/\w{4,}|aspredicted\.org|PCTE\d{7}|10\.17590/asr\.\d+",
     re.IGNORECASE,
@@ -442,12 +465,36 @@ FULLTEXT_REGISTRY_ID_RE = re.compile(
 FULLTEXT_REGISTRATION_CUE_RE = re.compile(r"regist(?:ered|ration|ry|er)|identifier|clinicaltrials\.gov|PROSPERO|pre-?regist", re.IGNORECASE)
 
 
+# An OSF link mostly points to data or code, so it counts only with a cue about preregistration: "preregistered",
+# "registered report", or "registered" / "registration" in the same clause as OSF (not "registered to" a template
+# and not "co-registered", which are image processing).
+FULLTEXT_OSF_CUE_RE = re.compile(
+    r"pre-?regist|registered report|"
+    r"(?<![\w-])regist(?:ered|ration)\b(?! to\b)[^.;]{0,60}?(?:www\.)?\b(?:OSF|open science framework)\b|"
+    r"\b(?:OSF|open science framework)\b[^.;]{0,60}?(?<![\w-])regist(?:ered|ration)\b(?! to\b)",
+    re.IGNORECASE,
+)
+
+
+def fulltext_registry_ids(text: str) -> List[str]:
+    """Registry identifiers the text states as its own registration, in text order and deduplicated (upper case,
+    no spaces): an identifier with a registration cue within 250 characters before it or 80 after."""
+    text = text or ""
+    ids: List[str] = []
+    seen: set = set()
+    for match in FULLTEXT_REGISTRY_ID_RE.finditer(text):
+        cue = FULLTEXT_OSF_CUE_RE if match.group(0).lower().startswith("osf.io") else FULLTEXT_REGISTRATION_CUE_RE
+        if cue.search(text[max(0, match.start() - 250): match.end() + 80]):
+            identifier = re.sub(r"\s", "", match.group(0)).upper()
+            if identifier not in seen:
+                seen.add(identifier)
+                ids.append(identifier)
+    return ids
+
+
 def fulltext_states_registration(text: str) -> bool:
-    """True when a registry identifier has a registration cue within 250 characters before it or 80 after."""
-    for match in FULLTEXT_REGISTRY_ID_RE.finditer(text or ""):
-        if FULLTEXT_REGISTRATION_CUE_RE.search(text[max(0, match.start() - 250): match.end() + 80]):
-            return True
-    return False
+    """True when the text states its own registration (see ``fulltext_registry_ids``)."""
+    return bool(fulltext_registry_ids(text))
 
 
 def das_stale_flag_records(fetched: Dict[str, Dict[str, Any]]) -> List[str]:

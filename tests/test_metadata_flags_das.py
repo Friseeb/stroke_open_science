@@ -883,6 +883,18 @@ def test_high_impact_flags_are_recomputed_not_carried_over():
     ("Trials in acute stroke: an update", "", "review", "review"),
     ("Outcomes after stroke in a national registry", "Randomized trials have shown benefit; we studied a registry. NCT01234567.", "article", "other"),
     ("Lesion network mapping of post-stroke depression", "", "article", "other"),
+    # "trial" as one repetition of an experiment, and phases that are not trial phases, are not clinical trials
+    ("Single-trial decoding of visual attention from human EEG", "", "article", "other"),
+    ("Trial-by-trial variability in cortical responses", "", "article", "other"),
+    ("Inter-trial phase coherence after stroke", "", "article", "other"),
+    ("Phase 2 sleep spindles and memory consolidation", "", "article", "other"),
+    ("Recovery during phase II cardiac rehabilitation", "", "article", "other"),
+    ("Tenecteplase in a phase 1/2 trial", "", "article", "trial"),
+    ("Gait after stroke", "The assessment order was randomized.", "article", "other"),
+    ("Reward learning in humans", "Data from 200 trials were averaged.", "article", "other"),
+    ("Reward learning in humans", "Stimuli were randomly assigned to conditions.", "article", "other"),
+    ("Blood pressure after thrombectomy", "We analysed data from the NINDS tPA trial.", "article", "trial"),
+    ("Lipids and outcome", "A total of 3124 subjects from the China Antihypertensive Trial in Acute Ischemic Stroke were included.", "article", "trial"),
 ])
 def test_study_design_from_title_and_abstract(title, abstract, work_type, expected):
     df = pipeline.apply_study_design_flags(pd.DataFrame([{"title": title, "abstract": abstract, "work_type": work_type}]))
@@ -921,6 +933,14 @@ def test_pubmed_trial_query_restricts_title_terms_types_and_year():
     ("The preclinical protocol was registered at preclinicaltrials.eu (PCTE0000123).", True),
     ("In the earlier ESCAPE trial (NCT01778335), thrombectomy improved outcome.", False),
     ("We followed the CONSORT statement; no identifiers are given.", False),
+    # flags version 3: a Dutch ethics-committee number is not a registry number
+    ("The study was approved by the ethics committee (registration number NL59786.018.16).", False),
+    ("The trial was registered in the Netherlands Trial Register (NL7654).", True),
+    # flags version 3: an OSF link to data or code is not a registration
+    ("Patients were identified in the national stroke registry. The analysis code is available at https://osf.io/ab3cd.", False),
+    ("Images were registered to MNI space and the maps are on OSF (https://osf.io/ab3cd).", False),
+    ("The protocol was registered on the Open Science Framework (https://osf.io/abc12).", True),
+    ("Hypotheses were preregistered at aspredicted.org (#12345).", True),
 ])
 def test_fulltext_states_own_registration(text, expected):
     assert pipeline.fulltext_states_registration(text) is expected
