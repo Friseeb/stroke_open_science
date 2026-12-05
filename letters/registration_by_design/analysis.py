@@ -62,11 +62,15 @@ RATED = ["is_trial", "registration_stated", "original_human"]
 YEAR_STANDARDISED = "standardised to the corpus's publication years"
 # RQ5: World Bank income group of the first author's country, from the classification the benchmark stored on
 # 11 October 2026 (configs/country_income_groups.csv). Low-income countries have too few articles to stand alone
-# and are reported with lower-middle income; articles without a country in OpenAlex form their own group.
+# and are reported with lower-middle income; articles without a country in OpenAlex, or with a country or
+# territory the table does not classify, form their own group. The classification is the one of October 2026 for
+# every publication year.
 INCOME_CSV = ROOT / "configs" / "country_income_groups.csv"
 INCOME_GROUPS = {"high": "high income", "upper_middle": "upper-middle income",
                  "lower_middle": "lower-middle and low income", "low": "lower-middle and low income"}
-INCOME_UNKNOWN = "country not known"
+INCOME_UNKNOWN = "income group not known"
+# Read as written: pandas would otherwise take Namibia's country code, NA, for a missing value.
+LITERAL_COLUMNS = ("first_author_country", "first_author_income_group")
 INCOME_ORDER = ["high income", "upper-middle income", "lower-middle and low income", INCOME_UNKNOWN]
 Z = 1.959964
 
@@ -140,8 +144,10 @@ def load_field(field: str, frame: Path, data: Path) -> pd.DataFrame:
     cols = ["doi_norm", "year", "in_article_corpus", "title", "abstract", "work_type", "registration_signal",
             "das_available", "das_pmcid", "term", "first_author_country", "first_author_income_group"]
     header = pd.read_csv(frame, nrows=0).columns
+    use = [c for c in cols if c in header]
     parts = []
-    for chunk in pd.read_csv(frame, usecols=[c for c in cols if c in header], dtype=str, chunksize=200_000):
+    for chunk in pd.read_csv(frame, usecols=use, dtype={c: str for c in use if c not in LITERAL_COLUMNS},
+                             converters={c: str for c in use if c in LITERAL_COLUMNS}, chunksize=200_000):
         keep = chunk.in_article_corpus.str.lower().eq("true") & chunk.year.isin([str(y) for y in range(2015, 2026)])
         parts.append(chunk[keep])
     df = pd.concat(parts, ignore_index=True)

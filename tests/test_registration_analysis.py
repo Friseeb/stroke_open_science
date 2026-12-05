@@ -157,7 +157,7 @@ def test_load_field_abstract_boundary_and_latest_fulltext_availability(tmp_path)
     assert df.fulltext_unavailable.tolist() == [True, False, False]
     assert df.registry_ids.tolist() == ["", "NCT00000001", ""]
     assert df.registry_ids_order.tolist() == ["", "article", ""]
-    assert df.income_group.tolist() == ["high income", "lower-middle and low income", "country not known"]
+    assert df.income_group.tolist() == ["high income", "lower-middle and low income", "income group not known"]
 
 
 def test_load_field_needs_a_country_or_an_income_group_and_merges_low_with_lower_middle(tmp_path):
@@ -166,15 +166,38 @@ def test_load_field_needs_a_country_or_an_income_group_and_merges_low_with_lower
     table = pd.read_csv(frame, dtype=str, keep_default_na=False)
     table.drop(columns="first_author_country").assign(first_author_income_group=["low", "Upper_Middle", ""]).to_csv(frame, index=False)
     df = analysis.load_field("stroke", frame, tmp_path)                   # only the group is in the frame: used as it is
-    assert df.income_group.tolist() == ["lower-middle and low income", "upper-middle income", "country not known"]
+    assert df.income_group.tolist() == ["lower-middle and low income", "upper-middle income", "income group not known"]
     table.drop(columns=["first_author_country", "first_author_income_group"]).to_csv(frame, index=False)
     with pytest.raises(ValueError, match="neither first_author_country nor first_author_income_group"):
         analysis.load_field("stroke", frame, tmp_path)
 
 
+def test_load_field_reads_country_codes_as_written_so_namibia_is_not_a_missing_value(tmp_path):
+    # Namibia's ISO code is NA, which pandas reads as a missing value unless the column is read as text
+    frame = write_synthetic_frame(tmp_path)
+    write_jsonl(tmp_path / "stroke_fulltext_v4.jsonl", [{"pmcid": "PMC1", "http": 404}, {"pmcid": "PMC2", "http": 404}])
+    table = pd.read_csv(frame, dtype=str, keep_default_na=False)
+    table.assign(first_author_country=["NA", " na ", "ZZ"], first_author_income_group="").to_csv(frame, index=False)
+    df = analysis.load_field("stroke", frame, tmp_path)
+    assert df.first_author_country.tolist() == ["NA", " na ", "ZZ"]
+    assert df.income_group.tolist() == ["lower-middle and low income", "lower-middle and low income", analysis.INCOME_UNKNOWN]
+    # a code the table does not classify is in the same group as a missing country, hence the group's name
+    assert analysis.INCOME_UNKNOWN == "income group not known"
+    # the other columns keep the usual reading: a blank or "nan" full-text id is still missing
+    table.assign(first_author_country=["NA", "", "NA"], das_pmcid=["PMC1", "nan", ""],
+                 das_available=[True, False, False]).to_csv(frame, index=False)
+    df = analysis.load_field("stroke", frame, tmp_path)
+    assert df.das_pmcid.isna().tolist() == [False, True, True]
+    assert df.income_group.tolist() == ["lower-middle and low income", analysis.INCOME_UNKNOWN, "lower-middle and low income"]
+    # a frame that carries only the group: read as written too
+    table.drop(columns="first_author_country").assign(first_author_income_group=["high", "NA", ""]).to_csv(frame, index=False)
+    df = analysis.load_field("stroke", frame, tmp_path)
+    assert df.income_group.tolist() == ["high income", analysis.INCOME_UNKNOWN, analysis.INCOME_UNKNOWN]
+
+
 def test_income_tables_give_rates_and_the_trial_minus_other_difference_per_income_group():
     rows = []
-    for income, (trial_k, other_k) in {"high income": (8, 1), "lower-middle and low income": (4, 0), "country not known": (1, 1)}.items():
+    for income, (trial_k, other_k) in {"high income": (8, 1), "lower-middle and low income": (4, 0), "income group not known": (1, 1)}.items():
         for design, k in (("trial", trial_k), ("other", other_k)):
             rows += [{"field": "stroke", "study_design": design, "income_group": income, "year": 2024, "has_abstract": True,
                       "abstract_reg": i < k // 2, "audited": i < 10, "ft_reg": i < k if i < 10 else None} for i in range(20)]
