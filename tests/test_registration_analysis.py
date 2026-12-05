@@ -69,6 +69,7 @@ def test_timing_counts_a_trial_with_several_reports_once_per_unique_nct(tmp_path
     reports, trials = timing(df, tmp_path), timing(df, tmp_path, unit="unique NCT numbers")
     assert (reports["n"], reports.registered_by_start_month, reports.registered_before_start_month) == (4, 3, 3)
     assert (trials["n"], trials.registered_by_start_month, trials.registered_before_start_month) == (2, 1, 1)
+    assert trials.included_registered_as_not_interventional == 0
     assert (reports.first_identifier_nct, trials.first_identifier_nct) == (6, 3)
     assert (reports.excluded_missing_registry_record, trials.excluded_missing_registry_record) == (2, 1)
     assert trials.rate == 0.5 and reports.rate == 0.75
@@ -103,9 +104,11 @@ def test_timing_counts_repeatedly_failed_records_and_estimated_start_dates(tmp_p
     write_jsonl(tmp_path / "ctgov.jsonl", [
         {"nct": "NCT00000001", "http": "error", "failed_days": ["2026-12-01", "2026-12-02", "2026-12-03"]},
         {"nct": "NCT00000002", "http": 200, "first_submitted": "2020-01-10", "start": "2020-03", "start_type": "ESTIMATED"},
-        {"nct": "NCT00000003", "http": 200, "first_submitted": "2020-01-10", "start": "2020-03", "start_type": "ACTUAL"},
+        {"nct": "NCT00000003", "http": 200, "first_submitted": "2020-01-10", "start": "2020-03", "start_type": "ACTUAL",
+         "study_type": "OBSERVATIONAL"},
     ])
     row = timing(trial_frame(["NCT00000001", "NCT00000002", "NCT00000003"]), tmp_path)
+    assert row.included_registered_as_not_interventional == 1
     assert row.excluded_missing_registry_record == 1
     assert row["n"] == 2 and row.registered_by_start_month == 2
     assert row.included_with_estimated_start_date == 1
@@ -246,6 +249,24 @@ def test_validation_draws_200_full_texts_by_design_and_flag_and_keeps_the_output
     assert (tmp_path / "validation_rater1.csv").read_bytes() == (tmp_path / "validation_rater2.csv").read_bytes()
 
 
+def test_validation_sheets_are_drawn_once_and_never_overwritten(tmp_path):
+    df = validation_population()
+    assert analysis.validation_sheets(df, tmp_path) is True
+    sheet = pd.read_csv(tmp_path / "validation_rater1.csv", dtype=str)
+    sheet["is_trial"] = "yes"                                  # the rater has started
+    sheet.to_csv(tmp_path / "validation_rater1.csv", index=False)
+    assert analysis.validation_sheets(df, tmp_path) is False   # the same data: nothing is rewritten
+    assert (pd.read_csv(tmp_path / "validation_rater1.csv", dtype=str).is_trial == "yes").all()
+    other = df[df.das_pmcid != pd.read_csv(tmp_path / "validation_KEY.csv").das_pmcid.iloc[0]]   # one sampled article is gone
+    with pytest.raises(ValueError, match="different hand-check sample"):
+        analysis.validation_sheets(other, tmp_path)
+    assert (pd.read_csv(tmp_path / "validation_rater1.csv", dtype=str).is_trial == "yes").all()
+    (tmp_path / "validation_KEY.csv").rename(tmp_path / "KEY_put_aside.csv")      # the key was moved away for blinding
+    with pytest.raises(ValueError, match="without validation_KEY.csv"):
+        analysis.validation_sheets(df, tmp_path)
+    assert (pd.read_csv(tmp_path / "validation_rater1.csv", dtype=str).is_trial == "yes").all()
+
+
 def test_validation_shortage_does_not_silently_shrink_sample(tmp_path):
     df = validation_population()
     df = df[~((df.field == "neurology") & (df.study_design == "trial") & df.ft_reg)]
@@ -340,6 +361,28 @@ def test_validation_intervals_stay_informative_when_the_raters_find_no_error(tmp
     assert rule.estimate == 0 and math.isnan(rule.lo)
 
 
+def test_validation_scoring_compares_the_rules_first_identifier_with_the_raters(tmp_path):
+    key = scoring_key().assign(registry_ids=["NCT00000001|NCT00000009", "NCT00000002|ISRCTN12345678", "EUDRACT2015-001234-56", "NCT00000004", "", "", "", ""])
+    answers = {f"V{i}": ("yes", "yes", "yes") for i in range(4)}
+    answers["V3"] = ("yes", "no", "yes")                       # the raters say V3 names a cited trial, not its own registration
+    answers.update({f"V{i}": ("no", "no", "yes") for i in range(4, 8)})
+    write_ratings(tmp_path, key, answers)
+    recorded = {1: ["NCT-00000009", "NCT00000002; ISRCTN12345678", "2015-001234-56", "cited trial NCT00000004", "none given", "", "", ""],
+                2: ["nct 00000009", "ISRCTN12345678, https://clinicaltrials.gov/study/NCT00000002", "EudraCT 2015-001234-56", "cited trial NCT00000004", "unclear", "", "", ""]}
+    for r, ids in recorded.items():
+        sheet = pd.read_csv(tmp_path / f"validation_rater{r}.csv", dtype=str)
+        sheet["registry_id"] = ids
+        sheet.to_csv(tmp_path / f"validation_rater{r}.csv", index=False)
+    out = analysis.score_validation(tmp_path, n_boot=5).set_index(["measure", "group", "statistic"])
+    count = lambda group: out.loc[("first identifier (RQ4)", group, "n"), "estimate"]
+    assert count("flagged trials that state their own registration by the reference") == 3        # not V3
+    assert count("of these, both raters recorded an identifier") == 3
+    # V0: the rule's first identifier is not the one the raters recorded; V1 and V2: it is, whatever the order or the typing
+    assert count("of these, the rule's first identifier is one both raters recorded") == 2
+    assert not analysis._holds_identifier("none given") and not analysis._holds_identifier("unclear")
+    assert analysis._holds_identifier("osf.io/abcde") and analysis._holds_identifier("2015-001234-56")
+
+
 def test_validation_scoring_rejects_a_key_whose_strata_mix_rule_outputs(tmp_path):
     key = scoring_key()
     key.loc[0, "ft_reg"] = False
@@ -384,6 +427,22 @@ def test_year_weighted_rate_uses_each_years_articles_and_covers_the_primary_peri
     assert row.analysis == analysis.YEAR_STANDARDISED
 
 
+def test_year_standardised_interval_does_not_collapse_and_counts_only_years_with_audited_articles():
+    rows = [{"field": "stroke", "study_design": "trial", "year": year, "audited": i < 5, "ft_reg": True if i < 5 else None}
+            for year in (2022, 2023) for i in range(40)]
+    rows += [{"field": "stroke", "study_design": "trial", "year": 2024, "audited": False, "ft_reg": None} for _ in range(400)]
+    row = analysis.weighted_rate(pd.DataFrame(rows)).set_index("period").loc["2022-2025"]
+    assert row.rate == 1 and row.hi == 1 and row.lo < 0.9          # 10 of 10 does not show that every trial is registered
+    assert row.articles == 80 and row.years_without_audited_articles == 1 and (row["n"], row.k) == (10, 10)
+
+
+def test_trial_protocols_and_design_papers_are_named_by_the_title():
+    titles = pd.Series(["Aspirin after stroke: protocol for a randomised trial", "Rationale and design of the ABC trial",
+                        "The ABC trial: design and rationale", "Aspirin after stroke: a randomised trial",
+                        "Per-protocol analysis is not in this title"])
+    assert titles.str.contains(analysis.PROTOCOL_TITLE).tolist() == [True, True, True, False, True]
+
+
 @pytest.mark.parametrize("title,abstract,secondary", [
     ("Secondary prevention after stroke: a randomised trial", "Patients were randomly assigned to two groups.", False),
     ("Thrombectomy in the late window: a randomised trial", "Prespecified subgroup analyses showed no heterogeneity. The trial was stopped early.", False),
@@ -392,10 +451,16 @@ def test_year_weighted_rate_uses_each_years_articles_and_covers_the_primary_peri
     ("Blood pressure and outcome: a post hoc analysis of the ENCHANTED trial", "", True),
     ("Sex differences in a thrombolysis trial: prespecified subgroup analysis", "", True),
     ("The ABC imaging substudy", "", True),
+    ("Secondary data analysis of the ENCHANTED trial", "", True),
     ("Blood pressure variability and outcome after thrombolysis", "This is a prespecified secondary analysis of the ENCHANTED trial.", True),
     ("Blood pressure variability and outcome after thrombolysis", "In this post-hoc analysis, 2,000 participants were included.", True),
     ("Blood pressure variability and outcome after thrombolysis", "We performed an exploratory analysis of data from a randomized trial.", True),
     ("Blood pressure variability and outcome after thrombolysis", "Design: secondary analysis of the ABC randomized controlled trial.", True),
+    # a primary report that mentions its own subgroup or exploratory analyses is not a secondary analysis
+    ("Aspirin after stroke: a randomised trial", "We performed prespecified subgroup analyses by age and sex.", False),
+    ("Aspirin after stroke: a randomised trial", "In this trial exploratory analyses showed a benefit in women.", False),
+    ("Aspirin after stroke: a randomised trial", "Our pooled analysis plan was prespecified. Patients were randomly assigned.", False),
+    ("Aspirin after stroke", "We conducted a post hoc analysis of the CHANCE trial.", True),
 ])
 def test_secondary_analyses_are_named_by_the_title_or_by_the_abstracts_own_description(title, abstract, secondary):
     assert analysis.is_secondary_analysis(pd.Series([title]), pd.Series([abstract])).iloc[0] == secondary
@@ -442,16 +507,21 @@ def test_analysis_and_scoring_run_end_to_end_on_synthetic_frames(tmp_path, monke
             {"dois": {k: [] for k in {"trial", *analysis.P.PUBMED_DESIGN_FILTERS}}}))
         args += ["--frame", f"{field}={frame}"]
     write_jsonl(tmp_path / "ctgov.jsonl", ctgov)
+    res = tmp_path / "results"
+    monkeypatch.setattr(sys, "argv", args + ["--validation-sheets"])          # first run: the rating sheets and nothing else
+    analysis.main()
+    assert (tmp_path / "validation" / "validation_KEY.csv").exists() and not list(res.glob("*"))
+    drawn = (tmp_path / "validation" / "validation_rater1.csv").read_bytes()
     monkeypatch.setattr(sys, "argv", args)
     analysis.main()
-    res = tmp_path / "results"
+    assert (tmp_path / "validation" / "validation_rater1.csv").read_bytes() == drawn   # the full run leaves the sheets alone
     for name in ("rates_by_design.csv", "difference_trial_minus_other.csv", "trend_per_year.csv", "trial_registries.csv",
                  "registration_timing.csv", "sensitivity.csv", "abstract_rate_audited_vs_not.csv", "design_counts.csv",
                  "figure_registration_by_design.png"):
         assert (res / name).exists(), name
     labels = set(pd.read_csv(res / "sensitivity.csv").analysis)
-    assert labels == {"trials PubMed-typed only", "trials without secondary analyses",
-                      "neuroscience without neural-only titles", analysis.YEAR_STANDARDISED}
+    assert labels == {"trials PubMed-typed only", "trials without secondary analyses", "trials without protocols and design papers",
+                      "without articles also retrieved for stroke", "neuroscience without neural-only titles", analysis.YEAR_STANDARDISED}
     diff = pd.read_csv(res / "difference_trial_minus_other.csv")
     assert len(diff) == 16
     assert (diff[diff.measure == "full_text"].trial_minus_other == 0).all()   # equal full-text rates by construction

@@ -908,6 +908,52 @@ def test_high_impact_flags_are_recomputed_not_carried_over():
     ("Branched-chain amino acids and epilepsy: a Mendelian randomized study", "", "article", "other"),
     ("Early mobilisation after stroke: a randomised study", "", "article", "trial"),
     ("Randomized-order crossover trial of two walking aids", "", "article", "trial"),
+    # a registration statement in the abstract must not decide the design
+    ("Blood pressure and outcome after stroke: a cohort study",
+     "This was a post hoc analysis of a prospective hospital registry. Trial registration: ClinicalTrials.gov NCT01234567.", "article", "other"),
+    ("Blood pressure and outcome after stroke: a cohort study", "We used data from 1204 patients. Clinical Trial Registration: NCT01234567.", "article", "other"),
+    ("Blood pressure and outcome after stroke: a cohort study", "We used data from a national health survey. Trial registration: Not applicable.", "article", "other"),
+    ("Blood pressure and outcome after stroke: a cohort study", "We included data from 300 patients in the Chinese Clinical Trial Registry.", "article", "other"),
+    ("Blood pressure and outcome after stroke: a cohort study", "We followed patients in three hospitals Trial registered retrospectively", "article", "other"),
+    ("Blood pressure and outcome after stroke", "This was a post hoc analysis of the ENCHANTED trial. Trial registration: NCT01422616.", "article", "trial"),
+    ("Blood pressure and outcome after stroke", "We pooled individual patient data from randomized controlled trials registered in ClinicalTrials.gov.", "article", "trial"),
+    ("Blood pressure and outcome after stroke", "We included patients from the Treat Stroke to Target trial.", "article", "trial"),
+    ("Blood pressure and outcome after stroke", "This is a post hoc analysis of the ENCHANTED trial registered at ClinicalTrials.gov (NCT01422616).", "article", "trial"),
+    ("Blood pressure and outcome after stroke: a cohort study", "We used data from a national health survey. TRIAL REGISTRATION: Not applicable.", "article", "other"),
+    ("Blood pressure and outcome after stroke", "This is a post hoc analysis of the ticagrelor vs. aspirin SOCRATES trial.", "article", "trial"),
+    ("Blood pressure and outcome after stroke", "We used data from the U.S. Systolic Blood Pressure Intervention Trial.", "article", "trial"),
+    # the prefix of "trial" must be a whole word: these are trials named by an acronym
+    ("Statins in the elderly: results of the PROSPER trial", "", "article", "trial"),
+    ("Cooling after stroke: the WINTER trial", "", "article", "trial"),
+    ("Prehospital thrombolysis: the ON-TIME trial", "", "article", "trial"),
+    ("Time trial performance after heart failure rehabilitation", "", "article", "other"),
+    # titles printed in capitals are read in lower case
+    ("SINGLE-TRIAL EEG DECODING OF MOTOR IMAGERY", "", "article", "other"),
+    ("SINGLE-TRIAL fMRI DECODING OF MOTOR IMAGERY", "", "article", "other"),       # mostly capitals
+    ("PROSPER", "Patients were randomly assigned to pravastatin or placebo.", "article", "trial"),
+    ("INTER-TRIAL INTERVAL AND NEURAL ADAPTATION", "", "article", "other"),
+    ("INTRAVENOUS TENECTEPLASE IN ACUTE STROKE: A RANDOMIZED CONTROLLED TRIAL", "", "article", "trial"),
+    ("MP51-15 MAJOR CARDIOVASCULAR EVENTS FOLLOWING NEPHRECTOMY USING TARGET TRIAL EMULATION", "", "article", "other"),
+    ("Secondary analysis of the VISTA trials database", "", "article", "trial"),
+    ("Phase II cardiac rehabilitation safety in older adults with heart failure", "", "article", "other"),
+    # designs that borrow the vocabulary of trials
+    ("Lipids and stroke: a Mendelian-randomized analysis", "", "article", "other"),
+    ("Lipoprotein(a) and stroke: a Mendelian randomization study", "Because alleles are randomly allocated at conception, confounding is limited.", "article", "other"),
+    ("Genetic proxies for blood pressure lowering and stroke", "Because alleles are randomly allocated at conception, confounding is limited.", "article", "other"),
+    ("Statins and dementia: a target trial emulation", "", "article", "other"),
+    ("Emulating a target trial of anticoagulation after stroke using registry data", "", "article", "other"),
+    ("Anticoagulation timing after stroke: an emulated trial in a national cohort", "Patients in the emulated trial were followed for one year.", "article", "other"),
+    ("An in silico trial of thrombectomy devices", "", "article", "other"),
+    ("Inclisiran and cardiovascular outcomes: primary results of the in silico SIRIUS trial", "", "article", "other"),
+    ("In silico-guided ablation of atrial fibrillation: a randomised trial", "Patients were randomly assigned to guided or standard ablation.", "article", "trial"),
+    ("Genetically predicted LDL cholesterol and ischaemic stroke", "Alleles are randomly allocated from parents to offspring.", "article", "other"),
+    ("Chronic disease management and survival: a target trial approach using linked registry data", "", "article", "other"),
+    ("A treat-to-target trial design for LDL cholesterol after ischaemic stroke", "", "article", "trial"),
+    ("The SPS3 blood pressure target trial design and baseline characteristics", "", "article", "trial"),
+    ("Treat stroke to target trial design: first trial comparing two LDL targets", "", "article", "trial"),
+    ("LDL cholesterol targets after stroke: the Treat Stroke to Target trial", "", "article", "trial"),
+    # a text-only trial yields to the other classes
+    ("Aspirin after stroke: a randomised trial", "", "review", "review"),
 ])
 def test_study_design_from_title_and_abstract(title, abstract, work_type, expected):
     df = pipeline.apply_study_design_flags(pd.DataFrame([{"title": title, "abstract": abstract, "work_type": work_type}]))
@@ -961,7 +1007,41 @@ def test_pubmed_trial_query_restricts_title_terms_types_and_year():
     ("The analysis was not formally preregistered (materials: osf.io/abcde).", False),
     ("This was an unregistered study; the data are on the OSF (osf.io/abcde).", False),
     ("The study wasn't preregistered. Code: osf.io/abcde", False),
-    ("The study was not registered. A related trial is NCT01234567.", False),
+    # negation is handled for OSF links only; another study's number near a cue remains the rule's known limit
+    ("The study was not registered. A related trial is NCT01234567.", True),
+    ("This trial was not prospectively registered (NCT01234567).", True),
+    ("Not applicable Trial registration ChiCTR1800012345", True),
+    ("Not applicable Preregistration https://osf.io/abcde", True),
+    ("No part of the study procedures or analyses was pre-registered prior to the research being conducted. Data: osf.io/abcde", False),
+    ("None of the experiments was preregistered. Data and code: osf.io/abcde", False),
+    ("Preregistration: none. Data are at osf.io/abcde.", False),
+    ("Preregistration was not performed. Data and code: osf.io/abcde.", False),
+    ("The study was not preregistered. " + "x " * 117 + " osf.io/abcde", False),      # the negation is cut by the 250-character limit
+    ("No part of the study procedures was pre-registered prior to the research being conducted; data are at osf.io/abcde.", False),
+    ("Preregistration: none; data are at osf.io/abcde.", False),
+    ("We did not preregister this study; data: osf.io/abcde", False),
+    ("Data are at https://osf.io/abcde Funding none Competing interests none Author contributions AB and CD wrote the paper "
+     "The second study was preregistered", False),                                  # more than 80 characters after the link
+    # a semicolon or an abbreviation does not end the sentence; only a direct negation removes the cue
+    ("The hypotheses and the analysis plan were preregistered; see https://osf.io/abcde.", True),
+    ("The study was preregistered on the Open Science Framework (OSF; https://osf.io/abcde).", True),
+    ("Both experiments were preregistered (Exp. 1: https://osf.io/abcde; Exp. 2: https://osf.io/fghij).", True),
+    ("The study was preregistered on Jan. 5, 2020 (https://osf.io/abcde).", True),
+    ("We did not deviate from the preregistered plan (https://osf.io/abcde).", True),
+    ("Analyses not included in the preregistration (https://osf.io/abcde) are labelled exploratory.", True),
+    ("The data are at https://osf.io/abcde, where the preregistration is also stored.", True),
+    # an OSF link needs the cue in its own sentence; wording that only looks like a negation keeps the cue
+    ("Preregistration This study was not preregistered. Data availability The data are at https://osf.io/abcde", False),
+    ("Preregistration This study was not preregistered and the data are at https://osf.io/abcde", False),
+    ("Preregistered No Data available Yes https://osf.io/abcde", False),
+    ("A limitation is the lack of preregistration, although all data are shared at osf.io/abcde.", False),
+    ("This study was not preregistered but the data are available at osf.io/abcde.", False),
+    ("The hypotheses were preregistered. See https://osf.io/abcde.", False),          # accepted miss: the cue is in the sentence before
+    ("None of the preregistered hypotheses (https://osf.io/abcde) were supported.", True),
+    ("No part of the preregistered analysis plan (osf.io/abcde) was changed after data collection.", True),
+    ("Not all analyses were preregistered (see osf.io/abcde for the plan).", True),
+    ("Data are at osf.io/zzzzz. The preregistration is available at www.osf.io/abcde.", True),
+    ("This study was registered (https://doi.org/10.17605/OSF.IO/ABCDE).", True),
     ("Although not required, the study was preregistered at osf.io/abcde.", True),
     ("The main study was preregistered (osf.io/abcde); the follow-up was not preregistered.", True),
     ("Registration No NCT01234567 registered on 5 May 2015 at ClinicalTrials.gov.", True),
@@ -995,6 +1075,21 @@ def test_fulltext_registration_reads_the_destination_of_a_link():
     assert pipeline.extract_das_statements(unlinked)["flags"]["mentions_trial_registration"] is False   # the cited trial's link is ignored
     shown = '<p xmlns:xlink="http://www.w3.org/1999/xlink">Data: <ext-link xlink:href="https://osf.io/abcde">https://osf.io/abcde</ext-link></p>'
     assert pipeline._jats_text_with_links(pipeline.ET.fromstring(shown)).count("osf.io/abcde") == 1   # a shown address is not repeated
+
+
+@pytest.mark.parametrize("body", [
+    # another trial's number as a link to its record: the address must not act as the cue
+    'Similar effects were seen in the DAWN trial (<ext-link xlink:href="https://clinicaltrials.gov/ct2/show/NCT02142283">NCT02142283</ext-link>).',
+    'Similar effects were seen in an earlier study (<ext-link xlink:href="https://clinicaltrials.gov/ct2/show/NCT02142283">record</ext-link>).',
+    # figures and supplementary files are not links
+    'Trial registration is described elsewhere. <graphic xlink:href="fig_NCT01234567.tif"/> '
+    '<supplementary-material xlink:href="protocol_ISRCTN12345678.pdf">Protocol</supplementary-material>',
+    'Our study was not preregistered; materials are at <ext-link xlink:href="https://osf.io/abcde">this link</ext-link>.',
+])
+def test_a_link_adds_only_the_identifier_it_hides_and_never_a_cue(body):
+    xml = f'<article xmlns:xlink="http://www.w3.org/1999/xlink"><body><p>{body}</p></body></article>'
+    assert pipeline.extract_das_statements(xml)["flags"]["mentions_trial_registration"] is False
+    assert "clinicaltrials.gov/ct2" not in pipeline._jats_text_with_links(pipeline.ET.fromstring(xml))
 
 
 def test_stale_flag_records_are_the_old_successful_fetches():

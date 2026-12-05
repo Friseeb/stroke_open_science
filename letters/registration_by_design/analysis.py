@@ -2,11 +2,13 @@
 
     python letters/registration_by_design/analysis.py --frame stroke=PATH --frame neurology=PATH \
         --frame neuroscience=PATH --frame cardiology=PATH [--out DIR]
+    python letters/registration_by_design/analysis.py --validation-sheets --frame ... [--out DIR]
     python letters/registration_by_design/analysis.py --score-validation [--out DIR]
 
-The first form reads the 2026-10-13 run frames and the collected files in DIR and writes tables and the figure to
-DIR/results/ and the blinded validation sheets (one per rater) with their key to DIR/validation/. The second form
-is run when both raters have filled their sheets: it writes DIR/results/validation_results.csv.
+Order of the runs (plan, hand check): first --validation-sheets, which reads the frames and the collected files
+and writes only the blinded rating sheets (one per rater) and their key to DIR/validation/, no result; then, when
+both raters have filled their sheets, the first form (tables and the figure in DIR/results/) and --score-validation
+(DIR/results/validation_results.csv). Sheets that exist are never overwritten.
 
 The full-text outcome is a registration statement detected by the pipeline's rule (ft_reg). Whether the statement
 is the article's own registration is what the hand check measures.
@@ -39,14 +41,17 @@ REPORTED = ["trial", "other", "systematic_review", "case_report", "animal", "cor
 # do not count, and a primary report that mentions its own subgroup analyses is kept.
 _SECONDARY_KIND = r"(?:secondary|post[- ]?hoc|ancillary|exploratory|sub-?group|pooled|pre-?specified)"
 SECONDARY_ANALYSIS_TITLE = re.compile(
-    rf"\b{_SECONDARY_KIND} analys[ie]s\b|\bancillary stud(?:y|ies)\b|\bsub-?stud(?:y|ies)\b", re.I)
+    rf"\b{_SECONDARY_KIND} (?:data )?analys[ie]s\b|\bancillary stud(?:y|ies)\b|\bsub-?stud(?:y|ies)\b", re.I)
 SECONDARY_ANALYSIS_ABSTRACT = re.compile(
-    # the article describes itself: "this post hoc analysis", "we performed a prespecified secondary analysis"
-    r"\b(?:this|the present|the current|our|we (?:performed|conducted|did|report|present|undertook))"
-    rf"(?: [\w-]+){{0,4}}? (?:{_SECONDARY_KIND} (?:analys[ie]s|sub-?stud(?:y|ies))|ancillary stud(?:y|ies)|sub-?stud(?:y|ies))\b|"
+    # the article describes itself: "this post hoc analysis", "this is a prespecified secondary analysis";
+    # only these words may stand between "this" and the kind of analysis
+    r"\b(?:this|the present|the current)(?: (?:is|was|study|report|paper|article|a|an|pre-?specified|pre-?planned|planned|"
+    rf"retrospective|further))* (?:{_SECONDARY_KIND} (?:analys[ie]s|sub-?stud(?:y|ies))|ancillary stud(?:y|ies)|sub-?stud(?:y|ies))\b|"
     # or names the trial the data come from: "secondary analysis of the ... trial" within one sentence
     rf"\b{_SECONDARY_KIND} analys[ie]s (?:of|from|in|within|using)(?: [^\s.;]+){{0,8}} (?:randomi[sz]ed |controlled |clinical )*trials?\b",
     re.I)
+# Sensitivity analysis "trials without protocols and design papers": they nearly always state a registration.
+PROTOCOL_TITLE = re.compile(r"\bprotocol\b|\bstudy design\b|\brationale\b.{0,25}\bdesign\b|\bdesign\b.{0,25}\brationale\b", re.I)
 # Neuroscience was retrieved by five title terms; "neural" also brings in neural-network papers from engineering.
 NEURAL_TITLE = re.compile(r"\bneural\b", re.I)
 OTHER_NEUROSCIENCE_TERMS = re.compile(r"neuroscien|brain|synap|neuroimag", re.I)
@@ -56,6 +61,18 @@ VALIDATION_PER_FIELD = [13, 13, 12, 12]
 RATED = ["is_trial", "registration_stated", "original_human"]
 YEAR_STANDARDISED = "standardised to the corpus's publication years"
 Z = 1.959964
+
+
+def jeffreys_interval(yes: np.ndarray, n: np.ndarray, weights: np.ndarray, n_draws: int = 10000, seed: int = 2026) -> tuple[float, float, float]:
+    """Estimate and expanded Jeffreys posterior-based uncertainty interval for a weighted sum of proportions
+    (weights sum to 1): each proportion gets the posterior Beta(yes + 0.5, no + 0.5); the interval runs from the
+    2.5th to the 97.5th percentile of the weighted draws and is expanded to include the estimate. It does not
+    shrink to a single value when a proportion is 0 or 1."""
+    yes, n, weights = np.asarray(yes, float), np.asarray(n, float), np.asarray(weights, float)
+    estimate = float((weights * yes / n).sum())
+    draws = (np.random.default_rng(seed).beta(yes + 0.5, n - yes + 0.5, size=(n_draws, len(n))) * weights).sum(axis=1)
+    lo, hi = np.percentile(draws, [2.5, 97.5])
+    return estimate, float(min(lo, estimate)), float(max(hi, estimate))
 
 
 def is_secondary_analysis(title: pd.Series, abstract: pd.Series) -> pd.Series:
@@ -185,23 +202,23 @@ def weighted_rate(df: pd.DataFrame) -> pd.DataFrame:
     corpus: each year's audited rate is weighted by the number of articles of that design in the corpus that year,
     with or without full text (the audit drew equal numbers per year, so the crude rate over-weights small years).
     This is a standardisation, not a population estimate: it does not undo the selection of open-access articles
-    with full text in Europe PMC. Years are strata: the interval is the normal approximation for a stratified
-    proportion."""
+    with full text in Europe PMC. A year without an audited article of the design carries no weight; ``articles``
+    counts the years that do, and the years left out are counted. Interval: ``jeffreys_interval`` over the years."""
     rows = []
     for (field, design), g in df.groupby(["field", "study_design"]):
         for period, (y0, y1) in PERIODS.items():
             s = g[g.year.between(y0, y1)]
             articles = s.groupby("year").size()
-            audited = s[s.audited].assign(hit=lambda d: d.ft_reg.astype(bool)).groupby("year")["hit"].agg(["mean", "count"])
+            audited = s[s.audited].assign(hit=lambda d: d.ft_reg.astype(bool)).groupby("year")["hit"].agg(["sum", "count"])
             years = articles.index.intersection(audited.index)
             if not len(years):
                 continue
-            w = articles[years] / articles[years].sum()
-            rate = float((w * audited.loc[years, "mean"]).sum())
-            se = math.sqrt(float((w ** 2 * audited.loc[years, "mean"] * (1 - audited.loc[years, "mean"]) / audited.loc[years, "count"]).sum()))
+            w = (articles[years] / articles[years].sum()).to_numpy(float)
+            rate, lo, hi = jeffreys_interval(audited.loc[years, "sum"].to_numpy(float), audited.loc[years, "count"].to_numpy(float), w)
             rows.append({"analysis": YEAR_STANDARDISED, "field": field, "design": design, "period": period,
-                         "measure": "full_text", "articles": len(s), "n": int(audited.loc[years, "count"].sum()),
-                         "rate": rate, "lo": max(0.0, rate - Z * se), "hi": min(1.0, rate + Z * se)})
+                         "measure": "full_text", "articles": int(articles[years].sum()), "n": int(audited.loc[years, "count"].sum()),
+                         "k": int(audited.loc[years, "sum"].sum()), "rate": rate, "lo": lo, "hi": hi,
+                         "years_without_audited_articles": int(len(articles) - len(years))})
     return pd.DataFrame(rows)
 
 
@@ -256,7 +273,8 @@ def registration_timing(df: pd.DataFrame, data: Path) -> pd.DataFrame:
                 rec = ct.get(first)
                 if not rec or not (rec.get("http") == 200 or C.unavailable(rec)):
                     raise ValueError(f"Incomplete ClinicalTrials.gov collection for {first}; rerun collect.py before analysis")
-                row = {"nct": first, "status": "included", "by": False, "before": False, "estimated": False}
+                row = {"nct": first, "status": "included", "by": False, "before": False, "estimated": False,
+                       "not_interventional": bool(rec.get("study_type")) and rec.get("study_type") != "INTERVENTIONAL"}
                 submitted, start = rec.get("first_submitted"), rec.get("start")
                 if rec.get("http") != 200:
                     row["status"] = "missing_registry_record"
@@ -275,7 +293,7 @@ def registration_timing(df: pd.DataFrame, data: Path) -> pd.DataFrame:
                     row.update(by=submitted[:7] <= start[:7], before=submitted[:7] < start[:7],
                                estimated=rec.get("start_type") == "ESTIMATED")
                 reports.append(row)
-            reports = pd.DataFrame(reports, columns=["nct", "status", "by", "before", "estimated"])
+            reports = pd.DataFrame(reports, columns=["nct", "status", "by", "before", "estimated", "not_interventional"])
             for unit, t in (("trial reports", reports), ("unique NCT numbers", reports.drop_duplicates("nct"))):
                 included = t[t.status == "included"]
                 n, k_by, k_before = len(included), int(included.by.sum()), int(included.before.sum())
@@ -289,7 +307,8 @@ def registration_timing(df: pd.DataFrame, data: Path) -> pd.DataFrame:
                              "excluded_missing_registry_record": int((t.status == "missing_registry_record").sum()),
                              "excluded_missing_dates": int((t.status == "missing_dates").sum()),
                              "excluded_missing_month_precision": int((t.status == "missing_month_precision").sum()),
-                             "included_with_estimated_start_date": int(included.estimated.sum())})
+                             "included_with_estimated_start_date": int(included.estimated.sum()),
+                             "included_registered_as_not_interventional": int(included.not_interventional.sum())})
     return pd.DataFrame(rows)
 
 
@@ -336,14 +355,16 @@ def figure(df: pd.DataFrame, out: Path) -> None:
         fig.savefig(out / f"figure_registration_by_design.{ext}", dpi=300)
 
 
-def validation_sheets(df: pd.DataFrame, out: Path, seed: int = 2026) -> None:
+def validation_sheets(df: pd.DataFrame, out: Path, seed: int = 2026) -> bool:
     """The hand check: 200 audited full texts, 50 in each cell of design (trial, other research article) x
     registration flag, 13 / 13 / 12 / 12 from stroke, neurology, neuroscience and cardiology. Each rater gets the
     same sheet without the classifier's output; the key holds the output and the sampling weights.
 
-    An article retrieved in more than one field is kept in the first of them (the order of FIELDS), with the
-    design it has there. Every article is then on exactly one list, the 16 lists do not overlap, the raters read
-    200 different articles and population / sample is the exact sampling weight."""
+    An article that is an audited trial or other research article in more than one field is kept in the first
+    of those fields (the order of FIELDS), with the design it has there. Every article is then on exactly one
+    list, the 16 lists do not overlap, the raters read 200 different articles and population / sample is the
+    exact sampling weight. Returns True when the sheets were written and False when the same sample was already
+    drawn (the existing sheets, which the raters may have filled, are left as they are)."""
     def sample_stratum(population: pd.DataFrame, n: int, label: str) -> pd.DataFrame:
         """The first n articles in the stratum's seeded random order."""
         if len(population) < n:
@@ -368,10 +389,24 @@ def validation_sheets(df: pd.DataFrame, out: Path, seed: int = 2026) -> None:
     sampling_cols = ["stratum", "population_n", "sample_n", "sampling_fraction", "sampling_weight"]
     key = sample[["id", "field", "das_pmcid", "doi", "study_design", "is_trial", "ft_reg", "registry_ids", *sampling_cols]].assign(
         pubmed_trial=sample.get("pubmed_trial"))
+    key_path = out / "validation_KEY.csv"
+    sheets = [out / f"validation_rater{r}.csv" for r in (1, 2)]
+    if not key_path.exists() and any(path.exists() for path in sheets):
+        raise ValueError(f"Rating sheets exist in {out} without {key_path.name}; put the key back before running "
+                         "the analysis. Nothing was overwritten")
+    if key_path.exists():
+        # the raters may already have filled their sheets: never overwrite them, and never draw a second sample
+        drawn = pd.read_csv(key_path, dtype=str)
+        if (not {"id", "das_pmcid", "stratum"} <= set(drawn.columns) or len(drawn) != len(key)
+                or (drawn[["id", "das_pmcid", "stratum"]].to_numpy() != key[["id", "das_pmcid", "stratum"]].astype(str).to_numpy()).any()):
+            raise ValueError(f"{key_path} holds a different hand-check sample from the one these data give; "
+                             "the sample is drawn once. Move that folder away only if a new sample is really intended")
+        return False
     out.mkdir(parents=True, exist_ok=True)
-    for r in (1, 2):
-        sheet.to_csv(out / f"validation_rater{r}.csv", index=False)
-    key.to_csv(out / "validation_KEY.csv", index=False)
+    for path in sheets:
+        sheet.to_csv(path, index=False)
+    key.to_csv(key_path, index=False)
+    return True
 
 
 def _answers(path: Path) -> pd.DataFrame:
@@ -385,6 +420,30 @@ def _answers(path: Path) -> pd.DataFrame:
             raise ValueError(f"{path.name}: {col} is blank or not yes/no for {', '.join(out.index[out[col].isna()][:5])}")
         out[col] = out[col].astype(bool)
     return out
+
+
+def _alnum(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]", "", str(text)).upper()
+
+
+def _recorded_identifiers(path: Path, ids: pd.Index) -> pd.Series:
+    """What a rater typed in the identifier column (blank if nothing). The column is for the study's own
+    identifier only."""
+    sheet = pd.read_csv(path, dtype=str).set_index("id")
+    cells = sheet["registry_id"] if "registry_id" in sheet else pd.Series("", index=sheet.index)
+    return cells.fillna("").astype(str).reindex(ids).fillna("")
+
+
+def _holds_identifier(cell: str) -> bool:
+    """True when the cell holds an identifier and not a remark such as "none given" or "unclear"."""
+    return bool(P.FULLTEXT_REGISTRY_ID_RE.search(cell) or re.search(r"\d{4,}", cell))
+
+
+def _names(cell: str, identifier: str) -> bool:
+    """True when what the rater typed names the identifier: one contains the other, letters and digits only
+    (the rater may type several of the study's identifiers, a link, or the number without the registry's prefix)."""
+    recorded, identifier = _alnum(cell), _alnum(identifier)
+    return len(identifier) >= 6 and len(recorded) >= 6 and (identifier in recorded or recorded in identifier)
 
 
 def kappa(a: np.ndarray, b: np.ndarray) -> float:
@@ -508,6 +567,17 @@ def score_validation(folder: Path, n_draws: int = 10000, n_boot: int = 2000, see
                      "estimate": kappa(a1, a2), "lo": float(lo), "hi": float(hi)})
         rows.append({"measure": "agreement between raters", "group": col, "statistic": "articles the raters differed on",
                      "estimate": int(differ[col].sum()), "lo": math.nan, "hi": math.nan})
+    # RQ4 times the first identifier the rule finds: how often is it one that both raters recorded?
+    typed1 = _recorded_identifiers(folder / "validation_rater1.csv", key.index)
+    typed2 = _recorded_identifiers(folder / "validation_rater2.csv", key.index)
+    first = key.get("registry_ids", pd.Series("", index=key.index)).fillna("").astype(str).str.split("|").str[0]
+    stated = (d.study_design == "trial") & d.ft_reg & d.ref_registration_stated      # flagged trials the raters confirm
+    both = stated & typed1.map(_holds_identifier) & typed2.map(_holds_identifier)
+    named = pd.Series([_names(a, f) and _names(b, f) for a, b, f in zip(typed1, typed2, first)], index=key.index)
+    for group, value in (("flagged trials that state their own registration by the reference", stated.sum()),
+                         ("of these, both raters recorded an identifier", both.sum()),
+                         ("of these, the rule's first identifier is one both raters recorded", (both & named).sum())):
+        rows.append({"measure": "first identifier (RQ4)", "group": group, "statistic": "n", "estimate": int(value), "lo": math.nan, "hi": math.nan})
     rows.append({"measure": "sample", "group": "articles rated", "statistic": "n", "estimate": len(d), "lo": math.nan, "hi": math.nan})
     rows.append({"measure": "sample", "group": "articles the raters differed on", "statistic": "n",
                  "estimate": int(differ.any(axis=1).sum()), "lo": math.nan, "hi": math.nan})
@@ -518,6 +588,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--frame", action="append", default=[], metavar="FIELD=PATH")
     ap.add_argument("--out", type=Path, default=ROOT / "data" / "letters" / "registration_by_design")
+    ap.add_argument("--validation-sheets", action="store_true",
+                    help="write only the blinded rating sheets and their key to OUT/validation/ (no result); run this first")
     ap.add_argument("--score-validation", action="store_true",
                     help="score the two filled rating sheets in OUT/validation/ instead of running the analysis")
     args = ap.parse_args()
@@ -531,6 +603,10 @@ def main() -> None:
         ap.error("--frame is required unless --score-validation is given")
     frames = dict(item.split("=", 1) for item in args.frame)
     df = pd.concat([load_field(f, Path(frames[f]), args.out) for f in FIELDS if f in frames], ignore_index=True)
+    if args.validation_sheets:
+        written = validation_sheets(df, args.out / "validation")
+        print("wrote" if written else "left untouched (already drawn):", args.out / "validation")
+        return
 
     main_rates = pd.DataFrame(rate_rows(df, "main"))
     main_rates.to_csv(res / "rates_by_design.csv", index=False)
@@ -557,8 +633,16 @@ def main() -> None:
     a.loc[(a.study_design == "trial") & ~a.get("pubmed_trial", pd.Series(False, index=a.index)).fillna(False).astype(bool), "study_design"] = "trial_text_only"
     sens += rate_rows(a, "trials PubMed-typed only")
     b = df.copy()
-    b.loc[(b.study_design == "trial") & is_secondary_analysis(b.title, b.abstract), "study_design"] = "trial_secondary"
+    trials = b[b.study_design == "trial"]
+    b.loc[trials.index[is_secondary_analysis(trials.title, trials.abstract)], "study_design"] = "trial_secondary"
     sens += rate_rows(b, "trials without secondary analyses")
+    c = df.copy()
+    c.loc[trials.index[trials.title.fillna("").str.contains(PROTOCOL_TITLE)], "study_design"] = "trial_protocol"
+    sens += rate_rows(c, "trials without protocols and design papers")
+    # the stroke full texts were partly seen before registration (plan, Existing data): the comparison fields
+    # without the articles that are also in the stroke corpus
+    in_stroke = set(df.loc[df.field == "stroke", "doi"])
+    sens += rate_rows(df[(df.field != "stroke") & ~df.doi.isin(in_stroke)], "without articles also retrieved for stroke")
     # Retrieval was by title, so the articles brought in by "neural" alone are those whose title has "neural"
     # and none of the field's other terms (the frame keeps only the first matching query, not all of them).
     titles = df.title.fillna("")
@@ -571,7 +655,7 @@ def main() -> None:
                                                        fulltext_unavailable=("fulltext_unavailable", "sum"))
     counts.to_csv(res / "design_counts.csv")
     figure(df, res)
-    validation_sheets(df, args.out / "validation")
+    validation_sheets(df, args.out / "validation")      # a no-op when the sheets were drawn first, as planned
     print("wrote", res, "and", args.out / "validation")
 
 

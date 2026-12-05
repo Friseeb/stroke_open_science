@@ -231,7 +231,12 @@ REGISTRATION_FLAG_COLS = [f"reg_{name}" for name in REGISTRY_PATTERNS] + ["regis
 # are not circular.
 _NOT_STIMULI = "".join(f"(?<!{noun} )" for noun in (
     "order", "orders", "sequence", "sequences", "stimuli", "stimulus", "trials", "conditions", "blocks", "presentation",
-    "items", "position", "positions", "location", "locations", "timing", "intervals", "images", "words", "pictures"))
+    "items", "position", "positions", "location", "locations", "timing", "intervals", "images", "words", "pictures",
+    "alleles", "variants", "genotypes", "genes"))
+# "trial" as part of a registration statement or a registry's name ("Trial registration: ...", "Clinical Trials
+# Registry", a heading-like "Trial registered ..."), not "trials registered in ..." or "the X trial registered at ..."
+_NOT_A_REGISTRATION = (r"(?![- ](?:registration|registry|registries|register\b|numbers?\b|identifiers?\b|no\b|id\b))"
+                       r"(?!(?<=(?-i:Trial|TRIAL))[- ](?-i:[Rr]egistered|REGISTERED)\b)")
 STUDY_DESIGN_PATTERNS: Dict[str, "re.Pattern[str]"] = {
     "systematic_review_title": re.compile(
         r"systematic (?:literature )?review|meta-?analy|meta-?regression|umbrella review|scoping review|"
@@ -240,27 +245,33 @@ STUDY_DESIGN_PATTERNS: Dict[str, "re.Pattern[str]"] = {
     ),
     "trial_title": re.compile(
         # not Mendelian randomisation, and not a randomised order of stimuli or tests
-        r"(?<!mendelian )\brandomi[sz]ed\b(?![- ](?:orders?|ordering|sequences?|presentation|stimul(?:i|us)|blocks?|"
+        r"(?<!mendelian[- ])\brandomi[sz]ed\b(?![- ](?:orders?|ordering|sequences?|presentation|stimul(?:i|us)|blocks?|"
         r"intervals?|positions?|locations?|timing|images|words|pictures|items)\b)|"
         # "trial" as one repetition of an experiment is not a clinical trial: single-trial EEG, trial-by-trial
-        # variability, inter-trial interval, trial-and-error learning, time trial
-        r"(?<!single[- ])(?<!inter[- ])(?<!intra[- ])(?<!across[- ])(?<!multi[- ])(?<!per[- ])(?<!time[- ])"
+        # variability, inter-trial interval, trial-and-error learning, time trial. The prefix must be a whole
+        # word in lower case or with one capital, so the PROSPER, WINTER and ON-TIME trials stay trials.
+        r"(?<!(?-i:\b[Ss]ingle)[- ])(?<!(?-i:\b[Ii]nter)[- ])(?<!(?-i:\b[Ii]ntra)[- ])(?<!(?-i:\b[Aa]cross)[- ])"
+        r"(?<!(?-i:\b[Mm]ulti)[- ])(?<!(?-i:\b[Pp]er)[- ])(?<!(?-i:\b[Tt]ime)[- ])"
         r"(?<!trial[- ]by[- ])(?<!trial[- ]to[- ])\btrial\b"
         r"(?![- ](?:by|to)[- ]trial|[- ]and[- ]error|[- ]wise|[- ]averaged|[- ]unique)|"
         r"\bRCTs?\b|"
-        # a phase number counts when a trial word follows within four words (not sleep phase 2 or phase II metabolism)
-        r"\bphase\s?(?:I{1,3}|IV|[1-4])[ab]?\b"
+        # a phase number counts when a trial word follows within four words (not sleep phase 2, phase II
+        # metabolism or phase II cardiac rehabilitation)
+        r"\bphase\s?(?:I{1,3}|IV|[1-4])[ab]?\b(?![\s-]+(?:(?:cardiac|pulmonary|cardiopulmonary|stroke)[\s-]+)?rehabilitation\b)"
         r"(?=(?:[\s,/\u2013-]+[\w-]+){0,4}?[\s,/\u2013-]+(?:trials?|stud(?:y|ies)|dose|safety|results)\b)|"
         r"placebo[- ]controlled|double[- ]blind|single[- ]blind|open[- ]label|sham[- ]controlled|"
         # a secondary analysis counts unless its source is named as observational (a registry, cohort, survey, ...)
-        r"\bsecondary analysis of\b(?!(?: [\w'\u2019-]+){0,6}? (?:registr(?:y|ies)|cohorts?|surveys?|databases?|audits?|"
+        # (unless a trial is named first: "secondary analysis of the VISTA trials database")
+        r"\bsecondary analysis of\b(?!(?: (?!trials?\b)[\w'\u2019-]+){0,6}? (?:registr(?:y|ies)|cohorts?|surveys?|databases?|audits?|"
         r"biobanks?|claims|records|administrative|routine(?:ly)?|population-based|observational|cross-sectional|"
         r"case[- ]control|longitudinal|qualitative|interviews?)\b)",
         re.IGNORECASE,
     ),
     "trial_abstract": re.compile(
         # people are randomised in a trial; in an experiment it is the stimuli, their order or the repetitions
-        rf"\b(?=(?:were|was|been|are|is) randomly (?:assigned|allocated)){_NOT_STIMULI}(?:were|was|been|are|is) randomly (?:assigned|allocated)|"
+        # (alleles "randomly allocated at conception" are Mendelian randomisation)
+        rf"\b(?=(?:were|was|been|are|is) randomly (?:assigned|allocated)){_NOT_STIMULI}(?:were|was|been|are|is) randomly (?:assigned|allocated)"
+        r"(?! (?:at|during) (?:conception|meiosis))|"
         rf"\b(?=randomly (?:assigned|allocated) (?:to|in|into|\d)){_NOT_STIMULI}(?<!were )(?<!was )(?<!been )(?<!are )(?<!is )"
         r"randomly (?:assigned|allocated) (?:to|in|into|\d)|"
         rf"\b(?=(?:were|was|been) randomi[sz]ed\b){_NOT_STIMULI}(?:were|was|been) randomi[sz]ed\b|"
@@ -269,13 +280,23 @@ STUDY_DESIGN_PATTERNS: Dict[str, "re.Pattern[str]"] = {
         r"\bplacebo[- ]controlled\b|\bsham[- ]controlled\b|\bdouble[- ]blind(?:ed)?\b|"
         r"\bwill be randomi[sz]ed\b|\bwill be randomly (?:assigned|allocated)|"
         # secondary analyses: the data come from a named trial
+        # not the word "trial" of a registration statement ("Trial registration: ...", "Trial registered ...",
+        # "Clinical Trials Registry"): a registration statement in the abstract must not decide the design
         r"\b(?:secondary|post[- ]hoc|ancillary|exploratory|pre-?specified|subgroup) (?:analysis|analyses|study) (?:of|from|in|within|using)"
-        r"(?: \S+){0,8} (?:randomi[sz]ed |controlled |clinical )*trials?\b|"
+        rf"(?: \S+){{0,8}} (?:randomi[sz]ed |controlled |clinical )*(?<!emulated )trials?\b{_NOT_A_REGISTRATION}|"
         r"\b(?:patients|participants|subjects|data|individuals) (?:from|enrolled in|randomi[sz]ed in|included in|in) (?:the |a |two |three )?"
         r"(?:\S+ ){0,5}(?:randomi[sz]ed |controlled |clinical )*"
         # not the repetitions of an experiment ("data from 200 trials", "participants in each trial") or a court
         r"(?<!each )(?<!every )(?<!single )(?<!correct )(?<!incorrect )(?<!error )(?<!criminal )"
-        r"(?<! \d\d )(?<! \d\d\d )(?<! \d\d\d\d )trials?\b",
+        rf"(?<! \d\d )(?<! \d\d\d )(?<! \d\d\d\d )(?<!emulated )trials?\b{_NOT_A_REGISTRATION}",
+        re.IGNORECASE,
+    ),
+    # designs that borrow the vocabulary of trials but assign nobody to anything: never a trial by the text rule
+    "not_trial_title": re.compile(
+        # ("target trial" only as a method: the Treat Stroke to Target trial and a blood pressure target trial are trials)
+        r"mendelian[- ]randomi[sz]|(?<!to[- ])target[- ]trial (?:emulation|approach|framework)|trial emulation|"
+        r"emulat(?:e|es|ed|ing|ion of)\b(?: [\w-]+){0,3}? trials?\b|\bin[- ]silico\b(?: [\w-]+){0,2}? (?:clinical )?trials?\b|"
+        r"simulated (?:clinical )?trials?\b|trial simulation",
         re.IGNORECASE,
     ),
     # never trials whatever they say: correspondence about a trial, animal studies, case reports
@@ -459,9 +480,11 @@ DAS_FULLTEXT_FLAG_COLS = ["das_mentions_github", "das_mentions_supplement", "das
 # Version 3 (2026-12) removes two things version 2 counted that are not registrations: Dutch ethics-committee
 # numbers (NL59786.018.16 is not the trial-register number NL5978) and OSF links to data or code that sit near a
 # word like "registry" (an OSF link now needs a cue about preregistration, FULLTEXT_OSF_CUE_RE).
-# Version 4 (2026-12) adds two things: a negated cue is not a cue ("not preregistered", "no registration",
-# "unregistered": FULLTEXT_NEGATED_CUE_RE), and the destination of a link is read with its label, because a
-# registry link often shows "ClinicalTrials.gov" while the identifier is only in the href (_jats_text_with_links).
+# Version 4 (2026-12) adds two things. For OSF links, the cue about preregistration must stand in the sentence
+# that holds the link, and negated wording is not a cue ("not preregistered", "no part of the study was
+# pre-registered", "Preregistration: none": FULLTEXT_NEGATED_CUE_RE). And an identifier that a link names only in its destination is read after the link's label, because a registry
+# link often shows "ClinicalTrials.gov" while the number is only in the href (_jats_text_with_links); the address
+# itself is never read, so a link cannot supply its own cue.
 DAS_FLAGS_VERSION = 4
 FULLTEXT_REGISTRY_ID_RE = re.compile(
     r"NCT\s?0\d{7}|ISRCTN\s?\d{8}|ChiCTR[-\w]*\d{6,}|ACTRN\s?\d{14}|CTRI/\d{4}/\d{2,3}/\d{5,6}|IRCT\w*\d{6,}|"
@@ -479,32 +502,61 @@ FULLTEXT_REGISTRATION_CUE_RE = re.compile(r"regist(?:ered|ration|ry|er)|identifi
 # and not "co-registered", which are image processing).
 FULLTEXT_OSF_CUE_RE = re.compile(
     r"pre-?regist|registered report|"
-    r"(?<![\w-])regist(?:ered|ration)\b(?! to\b)[^.;]{0,60}?(?:www\.)?\b(?:OSF|open science framework)\b|"
+    r"(?<![\w-])regist(?:ered|ration)\b(?! to\b)[^.;]{0,60}?(?:https?://)?(?:www\.|doi\.org/10\.17605/)?\b(?:OSF|open science framework)\b|"
     r"\b(?:OSF|open science framework)\b[^.;]{0,60}?(?<![\w-])regist(?:ered|ration)\b(?! to\b)",
     re.IGNORECASE,
 )
 
 
-# A negated cue is not a cue: "was not preregistered", "no formal registration", "without preregistration",
-# "unregistered". Up to two plain words may stand between the negation and the cue.
+# For OSF links the cue must stand in the sentence that holds the link, and negated wording is not a cue. Only
+# direct negations count ("not preregistered", "no preregistration"), so "we did not deviate from the
+# preregistered plan" keeps its cue.
+_NOT_REGISTERED = (r"(?:\bnot\b|\bnever\b|n['\u2019]t\b)(?:\s+(?:been|formally|officially|previously|explicitly|publicly|yet)){0,2}"
+                   r"\s+(?:pre-?)?regist(?:er|ered|ering)\b")
 FULLTEXT_NEGATED_CUE_RE = re.compile(
-    r"(?:\b(?:not|no|never|without|nor|neither)\b|n['\u2019]t\b)(?:\s+[A-Za-z-]+){0,2}\s+(?:pre-?)?regist\w*|"
-    r"\b(?:non|un)-?(?:pre-?)?regist\w*",
+    # "Preregistration This study was not preregistered": a heading, then the negation
+    rf"\b(?:pre-?)?registration[\s:.\u2013-]*(?:[A-Za-z]+\s+){{0,6}}?{_NOT_REGISTERED}|"
+    # was not (formally) preregistered; did not preregister; wasn't registered
+    rf"{_NOT_REGISTERED}|"
+    # no (formal) preregistration; without prior registration; lack of preregistration
+    r"\b(?:no|without|lack of|absence of)(?:\s+(?:a|an|any|formal|prior|previous|explicit|public|study)){0,2}\s+(?:pre-?)?registration\b|"
+    r"\b(?:non|un)-?(?:pre-?)?regist\w*|"
+    # no part of the study procedures or analyses was pre-registered; none of the experiments was preregistered
+    r"\bno(?:ne)? (?:part )?of [^.;()]{0,80}?\b(?:was|were|has been|have been) (?:pre-?)?registered\b|"
+    # "Preregistration: none", "Preregistered | No" (not "Preregistration: no deviations occurred")
+    r"\b(?:pre-?)?regist(?:ered|ration)\s*[:|\u2013-]?\s*(?:none|no|n/?a|not applicable)\b(?!\s+(?-i:[a-z]))|"
+    # preregistration was not performed
+    r"\b(?:pre-?)?registration\s+(?:was|is|were|has|had)\s+(?:not|never)\b",
     re.IGNORECASE,
 )
+_SENTENCE_END_RE = re.compile(r"[.!?](?=\s+[A-Z])")       # not "Exp. 1", "Jan. 5" or a semicolon
+
+
+def _osf_sentence(text: str, start: int, end: int) -> str:
+    """The sentence around an OSF link (text[start:end]), within the usual window: at most 250 characters
+    before the link and 80 after."""
+    lo, hi = max(0, start - 250), min(len(text), end + 80)
+    before = [found.end() for found in _SENTENCE_END_RE.finditer(text[lo:start + 1])]
+    after = _SENTENCE_END_RE.search(text[end:hi + 2])
+    return text[lo + (before[-1] if before else 0): end + after.start() if after else hi]
 
 
 def fulltext_registry_ids(text: str) -> List[str]:
     """Registry identifiers the text states as its own registration, in text order and deduplicated (upper case,
-    no spaces): an identifier with a registration cue within 250 characters before it or 80 after. Negated cues
-    are removed from that window first."""
+    no spaces): an identifier with a registration cue within 250 characters before it or 80 after. An OSF link
+    mostly points to data or code, so it needs a cue about preregistration in its own sentence, not negated
+    (negated wording is blanked out of the whole text first, at the same length, so a negation that the
+    250-character limit would cut in two still counts)."""
     text = text or ""
+    osf_text = FULLTEXT_NEGATED_CUE_RE.sub(lambda found: " " * len(found.group(0)), text) if "osf.io" in text.lower() else text
     ids: List[str] = []
     seen: set = set()
     for match in FULLTEXT_REGISTRY_ID_RE.finditer(text):
-        cue = FULLTEXT_OSF_CUE_RE if match.group(0).lower().startswith("osf.io") else FULLTEXT_REGISTRATION_CUE_RE
-        window = FULLTEXT_NEGATED_CUE_RE.sub(" ", text[max(0, match.start() - 250): match.end() + 80])
-        if cue.search(window):
+        if match.group(0).lower().startswith("osf.io"):
+            stated = FULLTEXT_OSF_CUE_RE.search(_osf_sentence(osf_text, match.start(), match.end()))
+        else:
+            stated = FULLTEXT_REGISTRATION_CUE_RE.search(text[max(0, match.start() - 250): match.end() + 80])
+        if stated:
             identifier = re.sub(r"\s", "", match.group(0)).upper()
             if identifier not in seen:
                 seen.add(identifier)
@@ -3283,7 +3335,9 @@ def apply_study_design_flags(df: pd.DataFrame, pubmed: Optional[Any] = None) -> 
     trials, abstract) rule, because the two miss different papers. Precedence: trial, systematic review, case
     report, animal study, correspondence (letters, editorials, comments), narrative review, other (human primary
     research that is not a trial). A text-only "trial" is dropped when PubMed or the title says animal study, and
-    systematic reviews, reviews and correspondence are never text-only trials."""
+    systematic reviews, reviews and correspondence are never text-only trials; nor are Mendelian randomisation
+    studies, target trial emulations and simulated trials (``not_trial_title``). A PubMed-typed trial is always a
+    trial."""
     if df.empty:
         for col in STUDY_DESIGN_COLS:
             if col not in df.columns:
@@ -3306,8 +3360,11 @@ def apply_study_design_flags(df: pd.DataFrame, pubmed: Optional[Any] = None) -> 
     animal = title.str.contains(P["animal_title"], na=False) | pm["animal"]
     corr = title.str.contains(P["correspondence_title"], na=False) | pm["correspondence"]
     review = work_type.eq("review") | pm["review"]
+    capitals, small = title.str.count("[A-Z]"), title.str.count("[a-z]")
+    title = title.where(~((capitals >= 8) & (small <= 0.2 * capitals)), title.str.lower())   # printed in capitals
+    not_trial = title.str.contains(P["not_trial_title"], na=False)
     text_trial = (
-        ~sr & ~review & ~corr & ~animal & ~case
+        ~sr & ~review & ~corr & ~animal & ~case & ~not_trial
         & (title.str.contains(P["trial_title"], na=False) | abstract.str.contains(P["trial_abstract"], na=False))
     )
     trial = text_trial | pm["trial"]
@@ -4736,10 +4793,14 @@ def _jats_text(element: ET.Element) -> str:
     return WS_RE.sub(" ", " ".join(element.itertext())).strip()
 
 
+JATS_LINK_TAGS = {"ext-link", "uri", "related-object"}
+
+
 def _jats_text_with_links(element: ET.Element) -> str:
-    """The element's text with the destination of each link after its label, when the label does not already
-    show it: "registered at <ext-link xlink:href=".../NCT01234567">ClinicalTrials.gov</ext-link>" names the
-    identifier only in the href."""
+    """The element's text, with the registry identifiers that a link names only in its destination added after
+    the link's label: "registered at <ext-link xlink:href=".../NCT01234567">ClinicalTrials.gov</ext-link>". Only
+    the identifier is added, never the address, so a link cannot supply its own cue; a link whose label already
+    shows an identifier adds nothing, and figures and supplementary files are not links."""
     parts: List[str] = []
 
     def walk(node: ET.Element) -> None:
@@ -4749,9 +4810,10 @@ def _jats_text_with_links(element: ET.Element) -> str:
             walk(child)
             if child.tail:
                 parts.append(child.tail)
-        href = next((value for name, value in node.attrib.items() if name.rsplit("}", 1)[-1] == "href"), "")
-        if href and href not in "".join(node.itertext()):
-            parts.append(href)
+        if isinstance(node.tag, str) and node.tag.rsplit("}", 1)[-1] in JATS_LINK_TAGS:
+            href = next((value for name, value in node.attrib.items() if name.rsplit("}", 1)[-1] == "href"), "")
+            if href and not FULLTEXT_REGISTRY_ID_RE.search("".join(node.itertext())):
+                parts.extend(found.group(0) for found in FULLTEXT_REGISTRY_ID_RE.finditer(href))
 
     walk(element)
     return WS_RE.sub(" ", " ".join(parts)).strip()

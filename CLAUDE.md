@@ -191,9 +191,11 @@ python -m http.server 8000 --directory data/benchmarks/dashboard/site   # previe
    trial protocol) or its title and abstract describe one (`STUDY_DESIGN_PATTERNS`: randomised, trial, phase,
    placebo- or sham-controlled, blinded, randomly assigned, secondary analysis of a named trial; since 2026-12 not
    "trial" as one repetition of an experiment (single-trial, trial-by-trial), phases that are not trial phases (sleep
-   phase 2, phase II cardiac rehabilitation), a randomised order of stimuli or tests, Mendelian randomisation or a
-   "secondary analysis of" a source the title names as observational (registry, cohort, survey, audit), which together
-   moved 0.4% of stroke trials and 1.6% of neuroscience trials to `other` in a title-and-abstract check); systematic reviews,
+   phase 2, phase II cardiac rehabilitation), a randomised order of stimuli or tests, Mendelian randomisation, target
+   trial emulations and simulated or in-silico trials (`not_trial_title`; titles printed mostly in capitals are read in lower case), a "secondary analysis of" a source the title names as
+   observational (registry, cohort, survey, audit), or the word "trial" in a registration statement or registry name in
+   the abstract ("Trial registration: ...", so a registration statement cannot decide the design), which together
+   moved 0.5% of stroke trials and 1.6% of neuroscience trials to `other` in a title-and-abstract check); systematic reviews,
    meta-analyses, OpenAlex reviews, letters and animal studies are not. The PubMed side is one esearch per year on the
    discipline's title terms restricted to those types, plus esummary pages for the DOIs (a few thousand records per field;
    written to `pubmed_trial_dois.json` in the output dir and reused when the lookup is skipped: `--disable-pubmed-trials`,
@@ -222,9 +224,13 @@ python -m http.server 8000 --directory data/benchmarks/dashboard/site   # previe
     Version 3 since 2026-12 no longer counts Dutch ethics-committee numbers (NL59786.018.16) or OSF links without a
     cue about preregistration (`FULLTEXT_OSF_CUE_RE`), because OSF links mostly point to data and code;
     `fulltext_registry_ids` returns the identifiers the rule accepts, in text order.
-    Version 4 since 2026-12: a negated cue is not a cue ("not preregistered", "no registration", "unregistered",
-    `FULLTEXT_NEGATED_CUE_RE`), and the destination of a link is read after its label (`_jats_text_with_links`),
-    because a registry link often shows only "ClinicalTrials.gov" with the identifier in the href.
+    Version 4 since 2026-12: for OSF links, the cue about preregistration must stand in the sentence that holds the
+    link (`_osf_sentence`: up to a full stop followed by a capital, within 250 characters before and 80 after) and
+    directly negated wording is not a cue ("not preregistered", "no preregistration", "no part of the study was
+    pre-registered", "Preregistration: none", `FULLTEXT_NEGATED_CUE_RE`; trial-registry identifiers are not
+    affected), and an identifier that a link names only in its destination is read after the
+    link's label (`_jats_text_with_links`), because a registry link often shows only "ClinicalTrials.gov". The
+    address itself is never read, so a hyperlinked number of a cited trial does not become a registration statement.
     Cached records keep the version they were fetched with; `--das-audit-refresh-flags` refetches the older ones) (full-text code-sharing
     and registration signals for the audited sample; abstract-based `github` / `registration_signal` undercount).
     Open-access full text only, so rates are optimistic relative to the whole corpus.
