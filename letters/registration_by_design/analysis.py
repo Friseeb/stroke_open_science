@@ -60,6 +60,14 @@ VALIDATION_CELLS = [("trial", True), ("trial", False), ("other", True), ("other"
 VALIDATION_PER_FIELD = [13, 13, 12, 12]
 RATED = ["is_trial", "registration_stated", "original_human"]
 YEAR_STANDARDISED = "standardised to the corpus's publication years"
+# RQ5: World Bank income group of the first author's country, from the classification the benchmark stored on
+# 11 October 2026 (configs/country_income_groups.csv). Low-income countries have too few articles to stand alone
+# and are reported with lower-middle income; articles without a country in OpenAlex form their own group.
+INCOME_CSV = ROOT / "configs" / "country_income_groups.csv"
+INCOME_GROUPS = {"high": "high income", "upper_middle": "upper-middle income",
+                 "lower_middle": "lower-middle and low income", "low": "lower-middle and low income"}
+INCOME_UNKNOWN = "country not known"
+INCOME_ORDER = ["high income", "upper-middle income", "lower-middle and low income", INCOME_UNKNOWN]
 Z = 1.959964
 
 
@@ -130,7 +138,7 @@ def logit_trend(year: np.ndarray, y: np.ndarray) -> tuple[float, float, float]:
 
 def load_field(field: str, frame: Path, data: Path) -> pd.DataFrame:
     cols = ["doi_norm", "year", "in_article_corpus", "title", "abstract", "work_type", "registration_signal",
-            "das_available", "das_pmcid", "term"]
+            "das_available", "das_pmcid", "term", "first_author_country", "first_author_income_group"]
     header = pd.read_csv(frame, nrows=0).columns
     parts = []
     for chunk in pd.read_csv(frame, usecols=[c for c in cols if c in header], dtype=str, chunksize=200_000):
@@ -139,6 +147,17 @@ def load_field(field: str, frame: Path, data: Path) -> pd.DataFrame:
     df = pd.concat(parts, ignore_index=True)
     df["year"] = df.year.astype(int)
     df["doi"] = df.doi_norm
+    # income group from the country with this repository's table, so the classification is fixed with the code;
+    # a frame that carries only the group is used as it is
+    if "first_author_country" in df.columns:
+        mapping = P.load_country_income_groups(INCOME_CSV)
+        if not mapping:
+            raise ValueError(f"Missing or unreadable income-group table: {INCOME_CSV}")
+        df = P.apply_country_income_group(df, mapping)
+    elif "first_author_income_group" not in df.columns:
+        raise ValueError(f"{field}: the frame has neither first_author_country nor first_author_income_group; "
+                         "the income-group analysis (RQ5) needs one of them")
+    df["income_group"] = df.first_author_income_group.fillna("").str.strip().str.lower().map(INCOME_GROUPS).fillna(INCOME_UNKNOWN)
     design_path = data / f"{field}_pubmed_design_dois.json"
     designs = P.load_pubmed_design_dois(design_path)
     required_designs = {"trial", *P.PUBMED_DESIGN_FILTERS}
@@ -195,6 +214,32 @@ def rate_rows(df: pd.DataFrame, label: str) -> list[dict]:
                 rows.append({"analysis": label, "field": field, "design": design, "period": period, "measure": measure,
                              "articles": len(s), "n": n, "k": k, "rate": p, "lo": lo, "hi": hi})
     return rows
+
+
+def income_tables(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """RQ5: for trials and for other research articles, the rate by income group of the first author's country
+    (Wilson intervals), and the difference trials minus other within each income group (Newcombe), per field,
+    period and measure. Articles without a country are their own group. Descriptive: no test between groups."""
+    rates, diffs = [], []
+    d = df[df.study_design.isin(["trial", "other"])]
+    for field in [f for f in FIELDS if f in set(d.field)]:
+        for income in INCOME_ORDER:
+            g = d[(d.field == field) & (d.income_group == income)]
+            for period, (y0, y1) in PERIODS.items():
+                s = g[g.year.between(y0, y1)]
+                for measure, base, hit in (("abstract", s[s.has_abstract], "abstract_reg"), ("full_text", s[s.audited], "ft_reg")):
+                    counts = {}
+                    for design in ("trial", "other"):
+                        part = base[base.study_design == design]
+                        k, n = int(part[hit].astype(bool).sum()), len(part)
+                        p, lo, hi = wilson(k, n)
+                        counts[design] = (k, n)
+                        rates.append({"field": field, "income_group": income, "design": design, "period": period, "measure": measure,
+                                      "articles": int((s.study_design == design).sum()), "n": n, "k": k, "rate": p, "lo": lo, "hi": hi})
+                    diff, lo, hi = newcombe(*counts["trial"], *counts["other"])
+                    diffs.append({"field": field, "income_group": income, "period": period, "measure": measure,
+                                  "trial_minus_other": diff, "lo": lo, "hi": hi})
+    return pd.DataFrame(rates), pd.DataFrame(diffs)
 
 
 def weighted_rate(df: pd.DataFrame) -> pd.DataFrame:
@@ -625,6 +670,9 @@ def main() -> None:
             orr, lo, hi = logit_trend(base.year.to_numpy(float), base[hit].astype(bool).to_numpy(float))
             trends.append({"field": field, "design": design, "measure": measure, "or_per_year": orr, "lo": lo, "hi": hi})
     pd.DataFrame(trends).to_csv(res / "trend_per_year.csv", index=False)
+    income_rates, income_diffs = income_tables(df)
+    income_rates.to_csv(res / "rates_by_income_group.csv", index=False)
+    income_diffs.to_csv(res / "difference_by_income_group.csv", index=False)
     registries(df).to_csv(res / "trial_registries.csv", index=False)
     registration_timing(df, args.out).to_csv(res / "registration_timing.csv", index=False)
 

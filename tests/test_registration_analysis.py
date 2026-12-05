@@ -135,6 +135,7 @@ def write_synthetic_frame(tmp_path):
         "abstract": ["a" * 49, "a" * 50, "a" * 51], "work_type": ["article"] * 3,
         "registration_signal": [False] * 3, "das_available": [True, True, False],
         "das_pmcid": ["PMC1", "PMC2", "PMC3"], "term": ["stroke"] * 3,
+        "first_author_country": ["CA", "in", ""], "first_author_income_group": ["low", "low", "low"],   # recomputed from the country
     }).to_csv(path, index=False)
     (tmp_path / "stroke_pubmed_design_dois.json").write_text(json.dumps({
         "dois": {k: [] for k in {"trial", *analysis.P.PUBMED_DESIGN_FILTERS}}
@@ -156,6 +157,41 @@ def test_load_field_abstract_boundary_and_latest_fulltext_availability(tmp_path)
     assert df.fulltext_unavailable.tolist() == [True, False, False]
     assert df.registry_ids.tolist() == ["", "NCT00000001", ""]
     assert df.registry_ids_order.tolist() == ["", "article", ""]
+    assert df.income_group.tolist() == ["high income", "lower-middle and low income", "country not known"]
+
+
+def test_load_field_needs_a_country_or_an_income_group_and_merges_low_with_lower_middle(tmp_path):
+    frame = write_synthetic_frame(tmp_path)
+    write_jsonl(tmp_path / "stroke_fulltext_v4.jsonl", [{"pmcid": "PMC1", "http": 404}, {"pmcid": "PMC2", "http": 404}])
+    table = pd.read_csv(frame, dtype=str, keep_default_na=False)
+    table.drop(columns="first_author_country").assign(first_author_income_group=["low", "Upper_Middle", ""]).to_csv(frame, index=False)
+    df = analysis.load_field("stroke", frame, tmp_path)                   # only the group is in the frame: used as it is
+    assert df.income_group.tolist() == ["lower-middle and low income", "upper-middle income", "country not known"]
+    table.drop(columns=["first_author_country", "first_author_income_group"]).to_csv(frame, index=False)
+    with pytest.raises(ValueError, match="neither first_author_country nor first_author_income_group"):
+        analysis.load_field("stroke", frame, tmp_path)
+
+
+def test_income_tables_give_rates_and_the_trial_minus_other_difference_per_income_group():
+    rows = []
+    for income, (trial_k, other_k) in {"high income": (8, 1), "lower-middle and low income": (4, 0), "country not known": (1, 1)}.items():
+        for design, k in (("trial", trial_k), ("other", other_k)):
+            rows += [{"field": "stroke", "study_design": design, "income_group": income, "year": 2024, "has_abstract": True,
+                      "abstract_reg": i < k // 2, "audited": i < 10, "ft_reg": i < k if i < 10 else None} for i in range(20)]
+    rows += [{"field": "stroke", "study_design": "review", "income_group": "high income", "year": 2024, "has_abstract": True,
+              "abstract_reg": True, "audited": True, "ft_reg": True} for _ in range(5)]          # other designs are not part of RQ5
+    rates, diffs = analysis.income_tables(pd.DataFrame(rows))
+    r = rates[(rates.period == "2022-2025") & (rates.measure == "full_text")].set_index(["income_group", "design"])
+    assert (r.loc[("high income", "trial"), "k"], r.loc[("high income", "trial"), "n"], r.loc[("high income", "trial"), "articles"]) == (8, 10, 20)
+    assert r.loc[("lower-middle and low income", "other"), "rate"] == 0 and r.loc[("lower-middle and low income", "other"), "hi"] > 0
+    assert r.loc[("upper-middle income", "trial"), "n"] == 0 and math.isnan(r.loc[("upper-middle income", "trial"), "rate"])
+    d = diffs[(diffs.period == "2022-2025") & (diffs.measure == "full_text")].set_index("income_group")
+    assert d.loc["high income", "trial_minus_other"] == pytest.approx(0.7)
+    assert (d.loc["high income", "lo"], d.loc["high income", "hi"]) == pytest.approx(analysis.newcombe(8, 10, 1, 10)[1:])
+    assert math.isnan(d.loc["upper-middle income", "trial_minus_other"])
+    assert set(rates.income_group) == set(analysis.INCOME_ORDER)
+    abstract = rates[(rates.period == "2022-2025") & (rates.measure == "abstract")].set_index(["income_group", "design"])
+    assert (abstract.loc[("high income", "trial"), "k"], abstract.loc[("high income", "trial"), "n"]) == (4, 20)
 
 
 def test_load_field_full_text_that_failed_on_three_days_is_unavailable(tmp_path):
@@ -491,7 +527,8 @@ def test_analysis_and_scoring_run_end_to_end_on_synthetic_frames(tmp_path, monke
                     rows.append({"doi_norm": f"10.{f_i}000/x{i}", "year": year, "in_article_corpus": True,
                                  "title": f"A randomized trial of drug {i}" if design == "trial" else f"Neural markers in a cohort {i}",
                                  "abstract": "a" * 60, "work_type": "article", "registration_signal": flag,
-                                 "das_available": True, "das_pmcid": pmcid, "term": field})
+                                 "das_available": True, "das_pmcid": pmcid, "term": field,
+                                 "first_author_country": ["US", "CN", "IN", ""][i % 4]})
                     records.append({"pmcid": pmcid, "http": 200, "registry_ids": [nct] if flag else [], "registry_ids_order": "article",
                                     "flags": {"flags_version": analysis.P.DAS_FLAGS_VERSION, "mentions_trial_registration": flag}})
                     if flag:
@@ -499,7 +536,7 @@ def test_analysis_and_scoring_run_end_to_end_on_synthetic_frames(tmp_path, monke
                     i += 1
         rows += [{"doi_norm": f"10.{f_i}000/n{j}", "year": 2023, "in_article_corpus": True, "title": f"Brain cohort {j}",
                   "abstract": "a" * 60, "work_type": "article", "registration_signal": False, "das_available": False,
-                  "das_pmcid": None, "term": field} for j in range(10)]
+                  "das_pmcid": None, "term": field, "first_author_country": "US"} for j in range(10)]
         frame = tmp_path / f"{field}.csv"
         pd.DataFrame(rows).to_csv(frame, index=False)
         write_jsonl(tmp_path / f"{field}_fulltext_v4.jsonl", records)
@@ -516,12 +553,15 @@ def test_analysis_and_scoring_run_end_to_end_on_synthetic_frames(tmp_path, monke
     analysis.main()
     assert (tmp_path / "validation" / "validation_rater1.csv").read_bytes() == drawn   # the full run leaves the sheets alone
     for name in ("rates_by_design.csv", "difference_trial_minus_other.csv", "trend_per_year.csv", "trial_registries.csv",
-                 "registration_timing.csv", "sensitivity.csv", "abstract_rate_audited_vs_not.csv", "design_counts.csv",
+                 "registration_timing.csv", "rates_by_income_group.csv", "difference_by_income_group.csv", "sensitivity.csv", "abstract_rate_audited_vs_not.csv", "design_counts.csv",
                  "figure_registration_by_design.png"):
         assert (res / name).exists(), name
     labels = set(pd.read_csv(res / "sensitivity.csv").analysis)
     assert labels == {"trials PubMed-typed only", "trials without secondary analyses", "trials without protocols and design papers",
                       "without articles also retrieved for stroke", "neuroscience without neural-only titles", analysis.YEAR_STANDARDISED}
+    income = pd.read_csv(res / "rates_by_income_group.csv")
+    assert set(income.income_group) == set(analysis.INCOME_ORDER) and set(income.design) == {"trial", "other"}
+    assert income[(income.field == "stroke") & (income.period == "2015-2025") & (income.measure == "full_text")].n.sum() == 80
     diff = pd.read_csv(res / "difference_trial_minus_other.csv")
     assert len(diff) == 16
     assert (diff[diff.measure == "full_text"].trial_minus_other == 0).all()   # equal full-text rates by construction
