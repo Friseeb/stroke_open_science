@@ -8,17 +8,19 @@ Laid out in the order of the OSF Preregistration form; each heading is a field. 
 
 **Authors.** Sebastian Fridman (Western University, London, Canada); second rater to be named.
 
-**Description.** ICMJE member journals have required clinical-trial registration as a condition of publication since 2005; the ICMJE encourages registration of non-trial research but does not require it ([ICMJE recommendations](https://www.icmje.org/recommendations/browse/publishing-and-editorial-issues/clinical-trial-registration.html)). In a manually assessed sample of biomedical research articles, protocol registration was reported in 67% of clinical trials and 3% of the remaining research articles ([Serghiou 2021](https://doi.org/10.1371/journal.pbio.3001107)). This study will estimate registration by field, study design and year using full texts.
+**Description.** ICMJE member journals have required clinical-trial registration as a condition of publication since 2005; the ICMJE encourages registration of non-trial research but does not require it ([ICMJE recommendations](https://www.icmje.org/recommendations/browse/publishing-and-editorial-issues/clinical-trial-registration.html)). In a manually assessed sample of biomedical research articles, protocol registration was reported in 67% of clinical trials and 3% of the remaining research articles ([Serghiou 2021](https://doi.org/10.1371/journal.pbio.3001107)). This study will estimate registration by field, study design, year and the income group of the first author's country, using full texts.
 
 Research questions:
 - RQ1: In each field, in what proportion of trial reports, and of other research articles, does the full text state a registration? "Other research articles" are the articles that are not a trial, systematic review, case report, animal study, correspondence or narrative review. The statement is detected by a text rule; a hand check estimates how often it is the study's own registration.
 - RQ2: How did these proportions change from 2015 to 2025?
 - RQ3: What support do the journals that publish most stroke research give to preregistration and to protocol publication for non-trial studies?
 - RQ4 (secondary): Among trial reports whose first stated registry identifier is an NCT number, what proportion were registered by the month the study started?
+- RQ5 (secondary): In each field, how do these proportions, and the gap between trials and other research articles, differ by the World Bank income group of the first author's country?
 
 **Hypotheses.**
-- H1: In each field, a registration statement is found less often in the full text of other research articles than of trials. The difference in proportions (trials minus other) is above zero in 2022–2025. For stroke this has in effect been observed already (see Existing data), so stroke is a re-estimate with the final rule; neurology, neuroscience and cardiology are the test.
+- H1: In each field, a registration statement is found less often in the full text of other research articles than of trials. The difference in proportions (trials minus other) is above zero in 2022–2025. The direction has in effect been observed already (see Existing data): for stroke with a preliminary version of the rule, and for all four fields with a cruder indicator on the public dashboard. H1 is therefore a re-estimate with the final rule in every field, not a blind test; what is new is the size of the gap under the final rule and the hand check.
 - Expectation (estimated, not tested): the gap is present throughout 2015–2025. The trend is reported for each design.
+- RQ3, RQ4 and RQ5 are estimated; they have no hypothesis.
 
 ## Design plan
 
@@ -37,28 +39,29 @@ Research questions:
 **Existing data.** Authors have observed the data. The prior analyses and observations are disclosed below.
 
 **Explanation of existing data.** The corpus already exists: the Stroke Open-Science Benchmark run of 13 October 2026 (github.com/Friseeb/stroke_open_science). Before registration, the authors had seen:
-- abstract-level registration by design (trials vs all other papers) for all four fields, on the public dashboard;
-- for stroke only, full-text registration read with a preliminary version of the rule: all 1,605 audited trials, 400 sampled other studies and 157 systematic reviews;
+- the public dashboard of that run (built 20 October 2026), for all four fields. It shows registration signals in the abstract and a cruder full-text indicator: a registry identifier or clinicaltrials.gov anywhere in the full text of the audited articles, reference list included. Both are shown by publication year and can be filtered by trials versus other studies and by the income group and institution of the first author. SF has used these views, including by design and by income group;
+- for stroke only, full-text registration read with a preliminary version of the rule used here: all 1,605 audited trials, 400 sampled other studies and 157 systematic reviews;
 - an exploratory policy check of 14 stroke and neurology journals.
 
-PubMed publication-type lists used to classify study design were downloaded on 19 November 2026 (they cover publication years 2015 to 2026). They classify papers and contain no outcome. No full-text result has been seen for neurology, neuroscience or cardiology. The final full-text rule has not been run on any field. The re-reading of all full texts, the ClinicalTrials.gov lookups, the journal audit and every analysis below will be run after registration.
+PubMed publication-type lists used to classify study design were downloaded on 19 November 2026 (they cover publication years 2015 to 2026). They classify papers and contain no outcome. With the rule used here (a registration statement with a cue, outside the reference list), no full-text result has been seen for neurology, neuroscience or cardiology, and the final version has not been run on any field. The re-reading of all full texts, the ClinicalTrials.gov lookups, the journal audit and every analysis below will be run after registration.
 
 On 4 and 5 December 2026, after three reviews of this plan and before registration, the two rules were corrected:
 - Full-text rule: it no longer counts Dutch ethics-committee numbers, or OSF links unless the sentence that holds the link speaks of preregistration and does not negate it (not preregistered). It now reads an identifier that a link names only in its destination. The changes were tested on invented sentences only; no full text was read.
 - Trial rule: it no longer counts "trial" as one repetition of an experiment (single-trial, trial-by-trial), phases that are not trial phases, a randomised order of stimuli or tests, Mendelian randomisation, target trial emulations and simulated (in-silico) trials, a secondary analysis whose title names an observational source (a registry, cohort, survey or audit), or the word "trial" in a registration statement in the abstract ("Trial registration: ..."). The last correction matters most: before it, a registration statement could decide the design class. The changes were checked on titles and abstracts only, in an earlier local copy of the corpus (files of 11 October 2026, 119,000 to 128,000 articles per field). Together they moved 44 of 8,287 stroke trials, 33 of 3,912 neurology trials, 52 of 3,186 neuroscience trials and 82 of 5,677 cardiology trials to other research articles, and made no article a trial. The check counted changes of design class only; no registration outcome was tabulated.
 
-The reviews and tests on synthetic data also identified implementation errors: identifier ordering, retry handling, denominators, validation outputs, hand-check weights for articles retrieved in two fields, and intervals that shrank to a single value. The corrected collection and analysis code is in commit 0c74798 (see Other). No study collection or outcome analysis was run during these corrections.
+The reviews and tests on synthetic data also identified implementation errors: identifier ordering, retry handling, denominators, validation outputs, hand-check weights for articles retrieved in two fields, and intervals that shrank to a single value. The corrected collection and analysis code is in commit c1525a8 (see Other). No study collection or outcome analysis was run during these corrections.
 
 **Data collection procedures.**
-- Corpus: OpenAlex journal articles and reviews with a DOI, published 2015–2025, retrieved by title terms:
+- Corpus: OpenAlex journal articles and reviews with a DOI, published 2015–2025, retrieved by title terms (below). Publication year 2026 is left out: the corpus was retrieved on 13 October 2026, when the year was incomplete, full texts reach Europe PMC months after publication, and PubMed assigns publication types late. 2026 will be reported later from a subsequent benchmark run, with the same rules and labelled as an update.
   - stroke: stroke, ischemic stroke, hemorrhagic stroke, transient ischemic attack, cerebrovascular accident, cerebral infarction;
   - neurology: neurology, neurological disorder, epilepsy, movement disorder, multiple sclerosis;
   - neuroscience: neuroscience, brain, neural, synaptic, neuroimaging;
   - cardiology: cardiology, cardiovascular, myocardial infarction, heart failure, atrial fibrillation.
 - Full-text sample: every article in the benchmark's Europe PMC audit, a deterministic sample of up to 1,500 open-access full texts per field and year. Each is read again from Europe PMC with the final rule (full-text flags version 4). The primary outcome therefore exists only for open-access articles with full text in Europe PMC, and the results describe those articles.
+- First author's country: the country OpenAlex gives for the first author. Income group: the World Bank classification as stored by the benchmark on 11 October 2026 (`configs/country_income_groups.csv` at the commit below; Taiwan, Jersey and four French overseas departments were added by hand as high income).
 - Trial registration dates: from the ClinicalTrials.gov API (first submitted date, start date, and whether the start date is actual or estimated).
 - Journal policies: from each journal's author instructions and editorial-policy pages, and the publisher's policy page when the journal's instructions link to it, saved to the Wayback Machine on the day of access. SF codes all journals. For every item coded yes, the supporting sentence is quoted in the supplement with the archive link, so the coding can be checked. A page that cannot be opened is recorded as such.
-- Collection code: `letters/registration_by_design/collect.py` at commit 0c74798.
+- Collection code: `letters/registration_by_design/collect.py` at commit c1525a8.
 
 **Sample size.**
 
@@ -81,7 +84,7 @@ Hand check: 200 audited full texts across the four fields.
 
 **Measured variables.**
 
-*Study design* (rules in `scripts/search_stroke_dois.py` at commit 0c74798: rule base ea8ab04 with the changes of 4 and 5 December 2026). Each article gets one class:
+*Study design* (rules in `scripts/search_stroke_dois.py` at commit c1525a8: rule base ea8ab04 with the changes of 4 and 5 December 2026). Each article gets one class:
 1. trial: reports of interventional trials, trial protocols and secondary analyses of trial data. An article that PubMed types as a trial is always a trial; an article that only the text rule finds is a trial unless it falls in classes 2 to 6;
 2. systematic review or meta-analysis;
 3. case report;
@@ -105,6 +108,8 @@ Each class is PubMed's publication type or MeSH (one query per field, design and
 2. For trials with a detected registration statement, the registry named.
 3. For trials whose first stated identifier is an NCT number: registered by the start month, that is, the record was first submitted to ClinicalTrials.gov in or before the calendar month of the study start date. This is month-level timing, not strict prospective registration. The ICMJE asks for registration at or before the time of first patient consent for enrolment and takes the date the record was first submitted as the date of registration; a trial registered after enrolment began in the same month still passes here. Registered by the start month is the main definition; the stricter count, registered before the start month, is reported next to it as a supplementary measure. The start date is used as recorded; trials whose start date is marked estimated are kept and their number is reported. Counts are given per trial report and per unique NCT number, because several reports of one trial repeat the same answer. The number of included records that ClinicalTrials.gov lists as not interventional is reported. RQ4 takes the first identifier as the trial's own; the hand check counts how often it is.
 
+*Income group (RQ5).* World Bank income group of the first author's country, in three groups: high income; upper-middle income; lower-middle and low income together, because low-income countries have too few articles to stand alone. Articles for which OpenAlex gives no country form a fourth group, country not known, and are reported.
+
 *Journal support for preregistration and protocol publication (RQ3).*
 - Journal set: the 20 journals with the most stroke articles in the corpus, plus, if not already included, Stroke, International Journal of Stroke, European Stroke Journal, Journal of Stroke and Cerebrovascular Diseases, Stroke and Vascular Neurology, Journal of Stroke, Cerebrovascular Diseases, Translational Stroke Research, Journal of Cerebral Blood Flow and Metabolism, Neurology, JAMA Neurology, Lancet Neurology, Annals of Neurology and Frontiers in Neurology.
 - Items, each coded yes, no or unclear:
@@ -119,7 +124,7 @@ Each class is PubMed's publication type or MeSH (one query per field, design and
 
 ## Analysis plan
 
-**Statistical models.** Code: `letters/registration_by_design/analysis.py` at commit 0c74798.
+**Statistical models.** Code: `letters/registration_by_design/analysis.py` at commit c1525a8.
 1. **Rates.** Proportions with Wilson 95% intervals, by field, design and period. Primary period 2022–2025; secondary 2015–2025.
 2. **Primary comparison.** In each field, trials minus other research articles, with Newcombe hybrid-score 95% intervals: registration statements detected in the full text, 2022–2025.
 3. **Trend.** Logistic regression of the outcome on publication year, separately for trials and for other research articles in each field, reported as the odds ratio per year with a 95% interval.
@@ -134,14 +139,15 @@ Each class is PubMed's publication type or MeSH (one query per field, design and
    - Report, weighted back by the sampling weights to the de-duplicated set of audited trials and other research articles: sensitivity, specificity and predictive values of the trial rule; the same for the registration rule, overall and separately for trials and for other research articles; among the articles the rule classes as trials and as other research articles, the share that state their own registration by the raters' reading, and the difference between them, next to the share the rule detects in the same articles; the share of other research articles that are original research in humans; for flagged trials that state their own registration, how often the first identifier the rule finds is one that both raters recorded; Cohen's kappa between the raters for each of the three answers, before discussion, with the number of articles they differed on.
    - How the hand check is used. The rule-based rates are not adjusted. They are reported as detected registration statements, and statements about studies' own registrations rest on the hand-checked shares. All hand-check results are pooled estimates for the de-duplicated set of audited trials and other research articles, all fields and years together. They are not estimates for each field's corpus, where an article retrieved in two fields is counted in both.
    - Intervals: expanded Jeffreys posterior-based uncertainty intervals. In each of the 16 lists, the share of articles with the reference answer yes gets a Jeffreys posterior, Beta(yes + 0.5, no + 0.5) (Brown, Cai and DasGupta, Statistical Science 2001). 10,000 draws from the 16 posteriors are combined with the list sizes into each measure; the interval runs from the 2.5th to the 97.5th percentile of the draws and is expanded to include the estimate (seed 2026). Because of the expansion, these are neither ordinary 95% confidence intervals nor unchanged equal-tailed credible intervals. They stay wide when the raters find no error, where a bootstrap of the rated articles would shrink to a single value. Kappa describes the 200 rated articles; its interval is a percentile bootstrap within lists (2,000 resamples). Predictive values are the main accuracy measures. Sensitivity, specificity and the hand-checked share for other research articles rest on the 50 unflagged articles of each design, which carry large weights, and will have wide intervals: if the raters find no own registration among the 50 unflagged other research articles, the interval for that share will still reach roughly 10 percentage points above the share the rule detects.
+6. **Income group (RQ5).** In each field and period, and for each income group: the proportion with a registration statement among trials and among other research articles (Wilson 95% intervals) and the difference between them (Newcombe), for the full text and for the abstract signal. Descriptive: no test between income groups and no precision target; trials from lower-middle and low income countries will be few and their intervals wide. The full-text rates describe the audited open-access articles, whose share may differ by income group; the abstract signal covers all articles with an abstract.
 
 **Transformations.** None.
 
-**Inference criteria.** H1 is supported in a field when the lower limit of the 95% interval for the difference (trials minus other research articles, registration statements detected in the full text, 2022–2025) is above zero. Stroke is reported the same way but is not a test (see Hypotheses). The hand check assesses the pooled difference in own-registration reporting between trials and other research articles; it does not confirm or refute the field-specific H1. A positive pooled difference is supported only when the lower bound of its interval exceeds zero. No p-values; no adjustment for multiple comparisons, because the study is descriptive and each field is reported separately.
+**Inference criteria.** H1 is supported in a field when the lower limit of the 95% interval for the difference (trials minus other research articles, registration statements detected in the full text, 2022–2025) is above zero. Because the direction was visible before registration (see Hypotheses), this is a re-estimate in every field and not a blind test. The hand check assesses the pooled difference in own-registration reporting between trials and other research articles; it does not confirm or refute the field-specific H1. A positive pooled difference is supported only when the lower bound of its interval exceeds zero. No p-values; no adjustment for multiple comparisons, because the study is descriptive and each field is reported separately.
 
 **Data exclusion.** Articles outside 2015–2025 or outside the benchmark's article corpus (journal articles and reviews with a DOI and OpenAlex metadata) are excluded. Full texts that Europe PMC no longer returns (not found, or failing to download on three separate days) are excluded from the full-text outcome and counted in the supplement.
 
-**Missing data.** Articles without an abstract (under 50 characters) are excluded from the abstract outcome. Trials whose first NCT identifier has no retrievable ClinicalTrials.gov record (not found, or failing to download on three separate days), lacks a first submitted date or a start date, or lacks month-level date precision are excluded from RQ4 and counted separately. No later NCT identifier is substituted. Missing study-design information does not arise: every article gets a class.
+**Missing data.** Articles without an abstract (under 50 characters) are excluded from the abstract outcome. Trials whose first NCT identifier has no retrievable ClinicalTrials.gov record (not found, or failing to download on three separate days), lacks a first submitted date or a start date, or lacks month-level date precision are excluded from RQ4 and counted separately. No later NCT identifier is substituted. Articles without a first-author country are kept and form their own group in RQ5. Missing study-design information does not arise: every article gets a class.
 
 **Exploratory analysis.**
 - Sensitivity analyses:
@@ -157,7 +163,7 @@ Each class is PubMed's publication type or MeSH (one query per field, design and
 ## Other
 
 **Other.**
-- Data and code: GitHub (github.com/Friseeb/stroke_open_science, branch letter/registration-by-design). The rules, the collection code, the analysis code and their tests are fixed at commit 0c7479870ff5a8a16139e8ea9b4459ee281269f4; the tests use synthetic data and no study outcomes. Data and code will be archived on Zenodo with a DOI at submission. Per-article design classes and outcomes will be shared as CSV.
+- Data and code: GitHub (github.com/Friseeb/stroke_open_science, branch letter/registration-by-design). The rules, the collection code, the analysis code and their tests are fixed at commit c1525a85d1d58ecc1d7b06c2e4e2eb9d9985e944; the tests use synthetic data and no study outcomes. Data and code will be archived on Zenodo with a DOI at submission. Per-article design classes and outcomes will be shared as CSV.
 - Known limits. Articles are treated as independent, although several reports of one trial, and journals that require a registration statement, make them clustered; intervals for article-level rates are therefore somewhat too narrow (RQ4 is also given per unique NCT number). The hand check pools all years, so a change in the rule's accuracy over time cannot be separated from the trend in RQ2. H1 is expected to be supported in every field; the size of the gap, by field and year, is the result of interest.
 - Deviations from this plan will be reported in the supplement.
 - Funding: none.
