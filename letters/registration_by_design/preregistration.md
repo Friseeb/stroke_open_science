@@ -16,11 +16,12 @@ Research questions:
 - RQ3: What support do the journals that publish most stroke research give to preregistration and to protocol publication for non-trial studies?
 - RQ4 (secondary): Among trial reports whose first stated registry identifier is an NCT number, what proportion were registered by the month the study started?
 - RQ5 (secondary): In each field, how do these proportions, and the gap between trials and other research articles, differ by the World Bank income group of the first author's country?
+- RQ6 (secondary): For trials and for other research articles, how does the proportion with a registration statement in stroke differ from the proportion in neurology, in neuroscience and in cardiology? Is the gap between trials and other research articles in stroke different from the gap in each of those fields?
 
 **Hypotheses.**
 - H1: In each field, a registration statement is found less often in the full text of other research articles than of trials. The difference in proportions (trials minus other) is above zero in 2022–2025. The direction has in effect been observed already (see Existing data): for stroke with a preliminary version of the rule, and for all four fields with a cruder indicator on the public dashboard. H1 is therefore a re-estimate with the final rule in every field, not a blind test; what is new is the size of the gap under the final rule and the hand check.
 - Expectation (estimated, not tested): the gap is present throughout 2015–2025. The trend is reported for each design.
-- RQ3, RQ4 and RQ5 are estimated; they have no hypothesis.
+- RQ3 to RQ6 are estimated; they have no hypothesis. For RQ6, the public dashboard already shows the four fields side by side (see Existing data).
 
 ## Design plan
 
@@ -51,7 +52,7 @@ On 4 and 5 December 2026, after three reviews of this plan and before registrati
 
 On 5 December 2026 the first-author country column of the same local copy was counted, and no outcome column was read: OpenAlex gave no first-author country for 12% to 14% of the articles in each field, two articles had a territory the income table does not classify, and five articles carried Namibia's country code (NA), which the analysis code had read as a missing value. The code now reads country codes as text.
 
-The reviews and tests on synthetic data also identified implementation errors: identifier ordering, retry handling, denominators, validation outputs, hand-check weights for articles retrieved in two fields, and intervals that shrank to a single value. The corrected collection and analysis code is in commit 55184d7 (see Other). No study collection or outcome analysis was run during these corrections.
+The reviews and tests on synthetic data also identified implementation errors: identifier ordering, retry handling, denominators, validation outputs, hand-check weights for articles retrieved in two fields, and intervals that shrank to a single value. The corrected collection and analysis code is in commit 16ca382 (see Other). No study collection or outcome analysis was run during these corrections.
 
 **Data collection procedures.**
 - Corpus: OpenAlex journal articles and reviews with a DOI, published 2015–2025, retrieved by title terms (below). Publication year 2026 is left out: the corpus was retrieved on 13 October 2026, when the year was incomplete, full texts reach Europe PMC months after publication, and PubMed assigns publication types late. 2026 will be reported later from a subsequent benchmark run, with the same rules and labelled as an update.
@@ -63,7 +64,7 @@ The reviews and tests on synthetic data also identified implementation errors: i
 - First author's country: the country OpenAlex gives for the first author. Income group: the World Bank classification as stored by the benchmark on 11 October 2026 (`configs/country_income_groups.csv` at the commit below; Taiwan, Jersey and four French overseas departments were added by hand as high income). This one classification is applied to every publication year, although a country's group may have been different in the year of publication.
 - Trial registration dates: from the ClinicalTrials.gov API (first submitted date, start date, and whether the start date is actual or estimated).
 - Journal policies: from each journal's author instructions and editorial-policy pages, and the publisher's policy page when the journal's instructions link to it, saved to the Wayback Machine on the day of access. SF codes all journals. For every item coded yes, the supporting sentence is quoted in the supplement with the archive link, so the coding can be checked. A page that cannot be opened is recorded as such.
-- Collection code: `letters/registration_by_design/collect.py` at commit 55184d7.
+- Collection code: `letters/registration_by_design/collect.py` at commit 16ca382.
 
 **Sample size.**
 
@@ -86,7 +87,7 @@ Hand check: 200 audited full texts across the four fields.
 
 **Measured variables.**
 
-*Study design* (rules in `scripts/search_stroke_dois.py` at commit 55184d7: rule base ea8ab04 with the changes of 4 and 5 December 2026). Each article gets one class:
+*Study design* (rules in `scripts/search_stroke_dois.py` at commit 16ca382: rule base ea8ab04 with the changes of 4 and 5 December 2026). Each article gets one class:
 1. trial: reports of interventional trials, trial protocols and secondary analyses of trial data. An article that PubMed types as a trial is always a trial; an article that only the text rule finds is a trial unless it falls in classes 2 to 6;
 2. systematic review or meta-analysis;
 3. case report;
@@ -126,7 +127,7 @@ Each class is PubMed's publication type or MeSH (one query per field, design and
 
 ## Analysis plan
 
-**Statistical models.** Code: `letters/registration_by_design/analysis.py` at commit 55184d7.
+**Statistical models.** Code: `letters/registration_by_design/analysis.py` at commit 16ca382.
 1. **Rates.** Proportions with Wilson 95% intervals, by field, design and period. Primary period 2022–2025; secondary 2015–2025.
 2. **Primary comparison.** In each field, trials minus other research articles, with Newcombe hybrid-score 95% intervals: registration statements detected in the full text, 2022–2025.
 3. **Trend.** Logistic regression of the outcome on publication year, separately for trials and for other research articles in each field, reported as the odds ratio per year with a 95% interval.
@@ -142,10 +143,11 @@ Each class is PubMed's publication type or MeSH (one query per field, design and
    - How the hand check is used. The rule-based rates are not adjusted. They are reported as detected registration statements, and statements about studies' own registrations rest on the hand-checked shares. All hand-check results are pooled estimates for the de-duplicated set of audited trials and other research articles, all fields and years together. They are not estimates for each field's corpus, where an article retrieved in two fields is counted in both.
    - Intervals: expanded Jeffreys posterior-based uncertainty intervals. In each of the 16 lists, the share of articles with the reference answer yes gets a Jeffreys posterior, Beta(yes + 0.5, no + 0.5) (Brown, Cai and DasGupta, Statistical Science 2001). 10,000 draws from the 16 posteriors are combined with the list sizes into each measure; the interval runs from the 2.5th to the 97.5th percentile of the draws and is expanded to include the estimate (seed 2026). Because of the expansion, these are neither ordinary 95% confidence intervals nor unchanged equal-tailed credible intervals. They stay wide when the raters find no error, where a bootstrap of the rated articles would shrink to a single value. Kappa describes the 200 rated articles; its interval is a percentile bootstrap within lists (2,000 resamples). Predictive values are the main accuracy measures. Sensitivity, specificity and the hand-checked share for other research articles rest on the 50 unflagged articles of each design, which carry large weights, and will have wide intervals: if the raters find no own registration among the 50 unflagged other research articles, the interval for that share will still reach roughly 10 percentage points above the share the rule detects.
 6. **Income group (RQ5).** In each field and period, and for each income group: the proportion with a registration statement among trials and among other research articles (Wilson 95% intervals) and the difference between them (Newcombe), for the full text and for the abstract signal. Descriptive: no test between income groups and no precision target; trials from lower-middle and low income countries will be few and their intervals wide. These are unadjusted differences in detected registration statements. The mix of publication years, the share of articles with open-access full text and the accuracy of detection may differ between income groups: the full-text rates describe the audited open-access articles only (the abstract signal covers all articles with an abstract), and the hand check is pooled, so it cannot establish the rule's accuracy separately by income group.
+7. **Stroke compared with the other fields (RQ6).** For trials and for other research articles, in each period: the proportion with a registration statement in stroke minus the proportion in each comparison field (Newcombe 95% interval), for the full text and for the abstract signal. Then the gap between trials and other research articles in stroke minus the same gap in the comparison field; its interval combines the two Newcombe intervals by the same square-and-add method (method of variance estimates recovery; Zou & Donner 2008). An article that is also in the stroke corpus is left out of the comparison field, so that the two groups share no article; the number left out is reported. Descriptive: no test between fields and no precision target. These are unadjusted differences in detected registration statements. The mix of publication years, the share of articles with open-access full text, the kinds of study among other research articles (for example, more laboratory studies in neuroscience) and the accuracy of detection may differ between fields, and the pooled hand check cannot establish the rule's accuracy by field.
 
 **Transformations.** None.
 
-**Inference criteria.** H1 is supported in a field when the lower limit of the 95% interval for the difference (trials minus other research articles, registration statements detected in the full text, 2022–2025) is above zero. Because the direction was visible before registration (see Hypotheses), this is a re-estimate in every field and not a blind test. The hand check assesses the pooled difference in own-registration reporting between trials and other research articles; it does not confirm or refute the field-specific H1. A positive pooled difference is supported only when the lower bound of its interval exceeds zero. No p-values; no adjustment for multiple comparisons, because the study is descriptive and each field is reported separately.
+**Inference criteria.** H1 is supported in a field when the lower limit of the 95% interval for the difference (trials minus other research articles, registration statements detected in the full text, 2022–2025) is above zero. Because the direction was visible before registration (see Hypotheses), this is a re-estimate in every field and not a blind test. The hand check assesses the pooled difference in own-registration reporting between trials and other research articles; it does not confirm or refute the field-specific H1. A positive pooled difference is supported only when the lower bound of its interval exceeds zero. No p-values; no adjustment for multiple comparisons, because the study is descriptive and each field is reported separately. The differences between income groups (RQ5) and between stroke and the other fields (RQ6) are reported with their intervals and without a test; with this many comparisons, an interval that excludes zero is not taken as confirmation of a difference.
 
 **Data exclusion.** Articles outside 2015–2025 or outside the benchmark's article corpus (journal articles and reviews with a DOI and OpenAlex metadata) are excluded. Full texts that Europe PMC no longer returns (not found, or failing to download on three separate days) are excluded from the full-text outcome and counted in the supplement.
 
@@ -165,7 +167,7 @@ Each class is PubMed's publication type or MeSH (one query per field, design and
 ## Other
 
 **Other.**
-- Data and code: GitHub (github.com/Friseeb/stroke_open_science, branch letter/registration-by-design). The rules, the collection code, the analysis code and their tests are fixed at commit 55184d778b053a51ec85b7ad512a6e444f56a3dd; the tests use synthetic data and no study outcomes. Data and code will be archived on Zenodo with a DOI at submission. Per-article design classes and outcomes will be shared as CSV.
+- Data and code: GitHub (github.com/Friseeb/stroke_open_science, branch letter/registration-by-design). The rules, the collection code, the analysis code and their tests are fixed at commit 16ca382709278bc7f7b0b6a3fc43df42da447afb; the tests use synthetic data and no study outcomes. Data and code will be archived on Zenodo with a DOI at submission. Per-article design classes and outcomes will be shared as CSV.
 - Known limits. Articles are treated as independent, although several reports of one trial, and journals that require a registration statement, make them clustered; intervals for article-level rates are therefore somewhat too narrow (RQ4 is also given per unique NCT number). The hand check pools all years, so a change in the rule's accuracy over time cannot be separated from the trend in RQ2. H1 is expected to be supported in every field; the size of the gap, by field and year, is the result of interest.
 - Deviations from this plan will be reported in the supplement.
 - Funding: none.
