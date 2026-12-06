@@ -1,6 +1,6 @@
 # OSF Preregistration: registration by study design
 
-Laid out in the order of the OSF Preregistration form; each heading is a field. Draft of 5 December 2026.
+Laid out in the order of the OSF Preregistration form; each heading is a field. Draft of 6 December 2026.
 
 ## Study information
 
@@ -169,6 +169,7 @@ Each class is PubMed's publication type or MeSH (one query per field, design and
 **Other.**
 - Data and code: GitHub (github.com/Friseeb/stroke_open_science, branch letter/registration-by-design). The rules, the collection code, the analysis code and their tests are fixed at commit 16ca382709278bc7f7b0b6a3fc43df42da447afb; the tests use synthetic data and no study outcomes. Data and code will be archived on Zenodo with a DOI at submission. Per-article design classes and outcomes will be shared as CSV.
 - Known limits. Articles are treated as independent, although several reports of one trial, and journals that require a registration statement, make them clustered; intervals for article-level rates are therefore somewhat too narrow (RQ4 is also given per unique NCT number). The hand check pools all years, so a change in the rule's accuracy over time cannot be separated from the trend in RQ2. H1 is expected to be supported in every field; the size of the gap, by field and year, is the result of interest.
+- Related work. This letter is the first publication from the Stroke Open-Science Benchmark, which compares stroke with neurology, neuroscience and cardiology. The main benchmark paper (open access, data and code sharing, preprints and data-availability statements in the four fields) will have its own registration in the same OSF project. Its descriptive results are already public on the benchmark's dashboard, and that registration will say so.
 - Deviations from this plan will be reported in the supplement.
 - Funding: none.
 - Competing interests: none.
