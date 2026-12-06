@@ -25,7 +25,9 @@ def test_validate_current_choice_and_required_text():
     for answers in ({"text": "Plan", "choice": ["Old wording"]},
                     {"text": "Plan", "choice": "Current option"},
                     {"choice": ["Current option"]},
-                    {"text": "Plan", "choice": ["Current option"], "unknown": "x"}):
+                    {"text": "Plan", "choice": ["Current option"], "unknown": "x"},
+                    {"text": "Zou & Donner", "choice": ["Current option"]},     # OSF would save "&amp;"
+                    {"text": "n < 5", "choice": ["Current option"]}):
         with pytest.raises(ValueError):
             osf.validate_responses(answers, blocks)
 

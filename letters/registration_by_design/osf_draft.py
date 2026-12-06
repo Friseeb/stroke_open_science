@@ -55,6 +55,9 @@ def validate_responses(responses: dict, blocks: list[dict]) -> None:
         value = responses.get(key)
         if block["required"] and not value:
             raise ValueError(f"Missing required OSF response: {key}")
+        # OSF saved "&" as "&amp;" (seen 2026-12-06), so the saved answer no longer equalled the plan
+        if isinstance(value, str) and any(character in value for character in "&<>"):
+            raise ValueError(f"OSF response {key} contains &, < or >, which OSF stores in escaped form; reword it")
         if not value or block["block_type"] not in ("single-select-input", "multi-select-input"):
             continue
         if block["block_type"] == "multi-select-input" and not isinstance(value, list):
