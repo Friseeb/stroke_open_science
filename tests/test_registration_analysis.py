@@ -217,6 +217,54 @@ def test_income_tables_give_rates_and_the_trial_minus_other_difference_per_incom
     assert (abstract.loc[("high income", "trial"), "k"], abstract.loc[("high income", "trial"), "n"]) == (4, 20)
 
 
+def test_field_tables_compare_stroke_with_each_field_without_the_articles_they_share():
+    def rows(field, design, n, k, first):
+        # n audited articles with an abstract, k with a registration statement in the full text, half of k in the abstract
+        return [{"field": field, "study_design": design, "doi": f"10.0/{first + i}", "year": 2024, "has_abstract": True,
+                 "abstract_reg": i < k // 2, "audited": True, "ft_reg": i < k} for i in range(n)]
+    data = (rows("stroke", "trial", 10, 8, 0) + rows("stroke", "other", 20, 2, 100)
+            + rows("neurology", "trial", 10, 5, 200) + rows("neurology", "other", 20, 1, 300)
+            # the stroke trials 0-9 are also in the neurology corpus, all with a statement: left out of the comparison
+            + rows("neurology", "trial", 10, 10, 0)
+            + rows("stroke", "review", 5, 5, 400) + rows("neurology", "review", 5, 5, 500)       # other designs are not compared
+            + rows("cardiology", "trial", 4, 1, 600))                                           # no other research: no gap
+    out = analysis.field_tables(pd.DataFrame(data))
+    assert list(out.columns) == analysis.FIELD_COMPARISON_COLUMNS
+    assert set(out.comparison_field) == {"neurology", "cardiology"} and set(out.design) == {"trial", "other", "trial minus other"}
+    t = out[(out.period == "2022-2025") & (out.measure == "full_text")].set_index(["comparison_field", "design"])
+    trial, other, gap = t.loc[("neurology", "trial")], t.loc[("neurology", "other")], t.loc[("neurology", "trial minus other")]
+    assert (trial.stroke_k, trial.stroke_n, trial.field_k, trial.field_n) == (8, 10, 5, 10)      # 5 of 10, not 15 of 20
+    assert trial.field_articles_also_in_stroke_left_out == 10
+    assert trial.stroke_minus_field == pytest.approx(0.3)
+    assert (trial.lo, trial.hi) == pytest.approx(analysis.newcombe(8, 10, 5, 10)[1:])
+    assert other.stroke_minus_field == pytest.approx(0.05)
+    # the gap trials minus other: 0.8 - 0.1 in stroke, 0.5 - 0.05 in neurology
+    assert (gap.stroke_rate, gap.field_rate, gap.stroke_minus_field) == pytest.approx((0.7, 0.45, 0.25))
+    s_gap, n_gap = analysis.newcombe(8, 10, 2, 20), analysis.newcombe(5, 10, 1, 20)
+    assert gap.lo == pytest.approx(0.25 - math.sqrt((s_gap[0] - s_gap[1]) ** 2 + (n_gap[2] - n_gap[0]) ** 2))
+    assert gap.hi == pytest.approx(0.25 + math.sqrt((s_gap[2] - s_gap[0]) ** 2 + (n_gap[0] - n_gap[1]) ** 2))
+    assert gap.lo < trial.stroke_minus_field - other.stroke_minus_field < gap.hi and math.isnan(gap.stroke_k)
+    # the interval of a difference of gaps is wider than that of either gap
+    assert gap.hi - gap.lo > max(s_gap[2] - s_gap[1], n_gap[2] - n_gap[1])
+    # the abstract signal uses the articles with an abstract
+    a = out[(out.period == "2022-2025") & (out.measure == "abstract")].set_index(["comparison_field", "design"])
+    assert (a.loc[("neurology", "trial"), "stroke_k"], a.loc[("neurology", "trial"), "field_k"]) == (4, 2)
+    # a field without other research articles: the trial difference is given, the gap is not estimable
+    assert t.loc[("cardiology", "trial"), "stroke_minus_field"] == pytest.approx(0.8 - 0.25)
+    assert math.isnan(t.loc[("cardiology", "other"), "stroke_minus_field"]) and math.isnan(t.loc[("cardiology", "trial minus other"), "stroke_minus_field"])
+    # both periods are reported; without stroke there is nothing to compare
+    assert set(out.period) == set(analysis.PERIODS)
+    assert analysis.field_tables(pd.DataFrame(rows("neurology", "trial", 3, 1, 0))).empty
+
+
+def test_difference_of_differences_is_the_square_and_add_interval():
+    d, lo, hi = analysis.difference_of_differences(0.5, 0.4, 0.7, 0.2, 0.1, 0.25)
+    assert d == pytest.approx(0.3)
+    assert lo == pytest.approx(0.3 - math.sqrt(0.1 ** 2 + 0.05 ** 2)) and hi == pytest.approx(0.3 + math.sqrt(0.2 ** 2 + 0.1 ** 2))
+    # applied to two Wilson intervals it is Newcombe's interval
+    assert analysis.difference_of_differences(*analysis.wilson(8, 10), *analysis.wilson(5, 10)) == pytest.approx(analysis.newcombe(8, 10, 5, 10))
+
+
 def test_load_field_full_text_that_failed_on_three_days_is_unavailable(tmp_path):
     frame = write_synthetic_frame(tmp_path)
     write_jsonl(tmp_path / "stroke_fulltext_v4.jsonl", [
@@ -576,7 +624,8 @@ def test_analysis_and_scoring_run_end_to_end_on_synthetic_frames(tmp_path, monke
     analysis.main()
     assert (tmp_path / "validation" / "validation_rater1.csv").read_bytes() == drawn   # the full run leaves the sheets alone
     for name in ("rates_by_design.csv", "difference_trial_minus_other.csv", "trend_per_year.csv", "trial_registries.csv",
-                 "registration_timing.csv", "rates_by_income_group.csv", "difference_by_income_group.csv", "sensitivity.csv", "abstract_rate_audited_vs_not.csv", "design_counts.csv",
+                 "registration_timing.csv", "rates_by_income_group.csv", "difference_by_income_group.csv",
+                 "difference_stroke_minus_field.csv", "sensitivity.csv", "abstract_rate_audited_vs_not.csv", "design_counts.csv",
                  "figure_registration_by_design.png"):
         assert (res / name).exists(), name
     labels = set(pd.read_csv(res / "sensitivity.csv").analysis)
@@ -585,6 +634,8 @@ def test_analysis_and_scoring_run_end_to_end_on_synthetic_frames(tmp_path, monke
     income = pd.read_csv(res / "rates_by_income_group.csv")
     assert set(income.income_group) == set(analysis.INCOME_ORDER) and set(income.design) == {"trial", "other"}
     assert income[(income.field == "stroke") & (income.period == "2015-2025") & (income.measure == "full_text")].n.sum() == 80
+    between = pd.read_csv(res / "difference_stroke_minus_field.csv")
+    assert set(between.comparison_field) == set(analysis.FIELDS) - {"stroke"} and len(between) == 3 * 2 * 2 * 3
     diff = pd.read_csv(res / "difference_trial_minus_other.csv")
     assert len(diff) == 16
     assert (diff[diff.measure == "full_text"].trial_minus_other == 0).all()   # equal full-text rates by construction

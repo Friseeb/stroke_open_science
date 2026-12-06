@@ -110,6 +110,14 @@ def newcombe(k1: int, n1: int, k2: int, n2: int) -> tuple[float, float, float]:
     return d, d - math.sqrt((p1 - l1) ** 2 + (u2 - p2) ** 2), d + math.sqrt((u1 - p1) ** 2 + (p2 - l2) ** 2)
 
 
+def difference_of_differences(d1: float, l1: float, u1: float, d2: float, l2: float, u2: float) -> tuple[float, float, float]:
+    """d1 - d2 for two estimates from separate groups of articles, each with its interval: the square-and-add
+    method that ``newcombe`` applies to two Wilson intervals, applied once more to two Newcombe intervals
+    (the method of variance estimates recovery, MOVER: Zou & Donner 2008)."""
+    d = d1 - d2
+    return d, d - math.sqrt((d1 - l1) ** 2 + (u2 - d2) ** 2), d + math.sqrt((u1 - d1) ** 2 + (d2 - l2) ** 2)
+
+
 def logit_trend(year: np.ndarray, y: np.ndarray) -> tuple[float, float, float]:
     """Odds ratio per year (logistic regression on year, centred at 2020; Newton-Raphson, Wald interval)."""
     if len(y) < 20 or y.sum() == 0 or y.sum() == len(y) or np.unique(year).size < 2:
@@ -246,6 +254,47 @@ def income_tables(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
                     diffs.append({"field": field, "income_group": income, "period": period, "measure": measure,
                                   "trial_minus_other": diff, "lo": lo, "hi": hi})
     return pd.DataFrame(rates), pd.DataFrame(diffs)
+
+
+FIELD_COMPARISON_COLUMNS = ["comparison_field", "period", "measure", "design", "stroke_k", "stroke_n", "stroke_rate",
+                            "field_k", "field_n", "field_rate", "stroke_minus_field", "lo", "hi",
+                            "field_articles_also_in_stroke_left_out"]
+
+
+def field_tables(df: pd.DataFrame) -> pd.DataFrame:
+    """RQ6: stroke compared with each of the other fields. For trials and for other research articles, the rate in
+    stroke minus the rate in the comparison field (Newcombe), per period and measure; and, in the rows with design
+    "trial minus other", the gap between trials and other research articles in stroke minus the same gap in the
+    comparison field (``difference_of_differences``; the two rate columns then hold the two gaps). An article
+    that is also in the stroke corpus is left out of the comparison field, so that the two groups share no
+    article; the number left out is reported. Descriptive: no test between fields."""
+    rows = []
+    d = df[df.study_design.isin(["trial", "other"])]
+    stroke = d[d.field == "stroke"]
+    if stroke.empty:
+        return pd.DataFrame(columns=FIELD_COMPARISON_COLUMNS)
+    in_stroke = set(df.loc[df.field == "stroke", "doi"])
+    for field in [f for f in FIELDS if f != "stroke" and f in set(d.field)]:
+        whole = d[d.field == field]
+        shared = whole.doi.isin(in_stroke)
+        for period, (y0, y1) in PERIODS.items():
+            s, c = stroke[stroke.year.between(y0, y1)], whole[~shared & whole.year.between(y0, y1)]
+            left_out = int((shared & whole.year.between(y0, y1)).sum())
+            for measure, base, hit in (("abstract", "has_abstract", "abstract_reg"), ("full_text", "audited", "ft_reg")):
+                counts = {}
+                for design in ("trial", "other"):
+                    a, b = s[(s.study_design == design) & s[base]], c[(c.study_design == design) & c[base]]
+                    counts[design] = (int(a[hit].astype(bool).sum()), len(a), int(b[hit].astype(bool).sum()), len(b))
+                    ka, na, kb, nb = counts[design]
+                    diff, lo, hi = newcombe(ka, na, kb, nb)
+                    rows.append([field, period, measure, design, ka, na, wilson(ka, na)[0], kb, nb, wilson(kb, nb)[0],
+                                 diff, lo, hi, left_out])
+                (kt, nt, ft, mt), (ko, no, fo, mo) = counts["trial"], counts["other"]
+                gap_stroke, gap_field = newcombe(kt, nt, ko, no), newcombe(ft, mt, fo, mo)
+                diff, lo, hi = difference_of_differences(*gap_stroke, *gap_field)
+                rows.append([field, period, measure, "trial minus other", math.nan, math.nan, gap_stroke[0],
+                             math.nan, math.nan, gap_field[0], diff, lo, hi, left_out])
+    return pd.DataFrame(rows, columns=FIELD_COMPARISON_COLUMNS)
 
 
 def weighted_rate(df: pd.DataFrame) -> pd.DataFrame:
@@ -679,6 +728,7 @@ def main() -> None:
     income_rates, income_diffs = income_tables(df)
     income_rates.to_csv(res / "rates_by_income_group.csv", index=False)
     income_diffs.to_csv(res / "difference_by_income_group.csv", index=False)
+    field_tables(df).to_csv(res / "difference_stroke_minus_field.csv", index=False)
     registries(df).to_csv(res / "trial_registries.csv", index=False)
     registration_timing(df, args.out).to_csv(res / "registration_timing.csv", index=False)
 
