@@ -1,6 +1,6 @@
 # OSF Preregistration: registration by study design
 
-Laid out in the order of the OSF Preregistration form; each heading is a field. Draft of 6 December 2026.
+Laid out in the order of the OSF Preregistration form; each heading is a field. Draft of 10 December 2026.
 
 ## Study information
 
@@ -52,7 +52,7 @@ On 4 and 5 December 2026, after three reviews of this plan and before registrati
 
 On 5 December 2026 the first-author country column of the same local copy was counted, and no outcome column was read: OpenAlex gave no first-author country for 12% to 14% of the articles in each field, two articles had a territory the income table does not classify, and five articles carried Namibia's country code (NA), which the analysis code had read as a missing value. The code now reads country codes as text.
 
-The reviews and tests on synthetic data also identified implementation errors: identifier ordering, retry handling, denominators, validation outputs, hand-check weights for articles retrieved in two fields, and intervals that shrank to a single value. The corrected collection and analysis code is in commit 16ca382 (see Other). No study collection or outcome analysis was run during these corrections.
+The reviews and tests on synthetic data also identified implementation errors: identifier ordering, retry handling, denominators, validation outputs, hand-check weights for articles retrieved in two fields, and intervals that shrank to a single value. The corrected collection and analysis code is in commit a7b74d3 (see Other). No study collection or outcome analysis was run during these corrections.
 
 **Data collection procedures.**
 - Corpus: OpenAlex journal articles and reviews with a DOI, published 2015–2025, retrieved by title terms (below). Publication year 2026 is left out: the corpus was retrieved on 13 October 2026, when the year was incomplete, full texts reach Europe PMC months after publication, and PubMed assigns publication types late. 2026 will be reported later from a subsequent benchmark run, with the same rules and labelled as an update.
@@ -64,7 +64,7 @@ The reviews and tests on synthetic data also identified implementation errors: i
 - First author's country: the country OpenAlex gives for the first author. Income group: the World Bank classification as stored by the benchmark on 11 October 2026 (`configs/country_income_groups.csv` at the commit below; Taiwan, Jersey and four French overseas departments were added by hand as high income). This one classification is applied to every publication year, although a country's group may have been different in the year of publication.
 - Trial registration dates: from the ClinicalTrials.gov API (first submitted date, start date, and whether the start date is actual or estimated).
 - Journal policies: from each journal's author instructions and editorial-policy pages, and the publisher's policy page when the journal's instructions link to it, saved to the Wayback Machine on the day of access. SF codes all journals. For every item coded yes, the supporting sentence is quoted in the supplement with the archive link, so the coding can be checked. A page that cannot be opened is recorded as such.
-- Collection code: `letters/registration_by_design/collect.py` at commit 16ca382.
+- Collection code: `letters/registration_by_design/collect.py` at commit a7b74d3.
 
 **Sample size.**
 
@@ -87,7 +87,7 @@ Hand check: 200 audited full texts across the four fields.
 
 **Measured variables.**
 
-*Study design* (rules in `scripts/search_stroke_dois.py` at commit 16ca382: rule base ea8ab04 with the changes of 4 and 5 December 2026). Each article gets one class:
+*Study design* (rules in `scripts/search_stroke_dois.py` at commit a7b74d3: rule base ea8ab04 with the changes of 4 and 5 December 2026). Each article gets one class:
 1. trial: reports of interventional trials, trial protocols and secondary analyses of trial data. An article that PubMed types as a trial is always a trial; an article that only the text rule finds is a trial unless it falls in classes 2 to 6;
 2. systematic review or meta-analysis;
 3. case report;
@@ -127,7 +127,7 @@ Each class is PubMed's publication type or MeSH (one query per field, design and
 
 ## Analysis plan
 
-**Statistical models.** Code: `letters/registration_by_design/analysis.py` at commit 16ca382.
+**Statistical models.** Code: `letters/registration_by_design/analysis.py` at commit a7b74d3.
 1. **Rates.** Proportions with Wilson 95% intervals, by field, design and period. Primary period 2022–2025; secondary 2015–2025.
 2. **Primary comparison.** In each field, trials minus other research articles, with Newcombe hybrid-score 95% intervals: registration statements detected in the full text, 2022–2025.
 3. **Trend.** Logistic regression of the outcome on publication year, separately for trials and for other research articles in each field, reported as the odds ratio per year with a 95% interval.
@@ -137,6 +137,7 @@ Each class is PubMed's publication type or MeSH (one query per field, design and
    - Order of work: the rating sheets and their key are drawn first, by a run that produces no results table, and are never overwritten. The outcome analysis is run after both raters have finished.
    - Sampling unit: the audited full text. An article that is an audited trial or other research article in more than one field is kept in the first of those fields (order: stroke, neurology, neuroscience, cardiology), with the design class it has there. Each article is then on exactly one of the 16 lists (field by design by flag), the raters read 200 different articles, and a list's size divided by the number drawn from it is the exact sampling weight.
    - Each rater records, for every article: whether it is a trial; whether it states its own registration, and that identifier (the study's own only); whether it is original research in humans.
+   - Reading page. The raters read each article on a reading page built from its Europe PMC full text. The page shows the rating sheet and the article's text, not the output of either rule. It marks a fixed list of registration words and registry prefixes in every article, outside the reference list; the list is in the code (`letters/registration_by_design/rating_page.py`). The page keeps each article's link to Europe PMC, for a full text it cannot show.
    - Reference definitions. A trial is a study that prospectively assigns people to a health-related intervention to evaluate its effect on health outcomes (the ICMJE definition), including trial protocols and secondary analyses of trial data. A stated registration is the article naming its own registry entry anywhere except the references; for a secondary analysis, the parent trial's entry counts. Original research in humans has two properties. In humans: the study was done in people or with their data or records; animal and in-vitro studies, and modelling or methods papers without participant data, are not. Original: the authors collected or analysed the data themselves (observational, diagnostic, prognostic and qualitative studies, and analyses of registries or health records, included), or the article is the protocol of such a study; reviews, guidelines and opinion pieces, which summarise or comment on other studies, are not.
    - Reference: the raters' common answer; where they differ, the answer they agree on after discussion.
    - Report, weighted back by the sampling weights to the de-duplicated set of audited trials and other research articles: sensitivity, specificity and predictive values of the trial rule; the same for the registration rule, overall and separately for trials and for other research articles; among the articles the rule classes as trials and as other research articles, the share that state their own registration by the raters' reading, and the difference between them, next to the share the rule detects in the same articles; the share of other research articles that are original research in humans; for flagged trials that state their own registration, how often the first identifier the rule finds is one that both raters recorded; Cohen's kappa between the raters for each of the three answers, before discussion, with the number of articles they differed on.
@@ -167,7 +168,7 @@ Each class is PubMed's publication type or MeSH (one query per field, design and
 ## Other
 
 **Other.**
-- Data and code: GitHub (github.com/Friseeb/stroke_open_science, branch letter/registration-by-design). The rules, the collection code, the analysis code and their tests are fixed at commit 16ca382709278bc7f7b0b6a3fc43df42da447afb; the tests use synthetic data and no study outcomes. Data and code will be archived on Zenodo with a DOI at submission. Per-article design classes and outcomes will be shared as CSV.
+- Data and code: GitHub (github.com/Friseeb/stroke_open_science, branch letter/registration-by-design). The rules, the collection code, the analysis code, the reading page for the hand check and their tests are fixed at commit a7b74d3c6cbc3dd4a7cb4c06facda5c3c65ce7f2; the tests use synthetic data and no study outcomes. Data and code will be archived on Zenodo with a DOI at submission. Per-article design classes and outcomes will be shared as CSV.
 - Known limits. Articles are treated as independent, although several reports of one trial, and journals that require a registration statement, make them clustered; intervals for article-level rates are therefore somewhat too narrow (RQ4 is also given per unique NCT number). The hand check pools all years, so a change in the rule's accuracy over time cannot be separated from the trend in RQ2. H1 is expected to be supported in every field; the size of the gap, by field and year, is the result of interest.
 - Related work. This letter is the first publication from the Stroke Open-Science Benchmark, which compares stroke with neurology, neuroscience and cardiology. The main benchmark paper (open access, data and code sharing, preprints and data-availability statements in the four fields) will have its own registration in the same OSF project. Its descriptive results are already public on the benchmark's dashboard, and that registration will say so.
 - Deviations from this plan will be reported in the supplement.
