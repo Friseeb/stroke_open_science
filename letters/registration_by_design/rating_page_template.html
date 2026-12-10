@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hand check: __FILE__</title>
+<style>
+:root { --ground: #f1f1ef; --ink: #141414; --grey: #63635e; --line: #c6c6c1; --mark: #ffe27a; --done: #1b7f5a; --alert: #b3261e; }
+* { box-sizing: border-box; }
+html { scroll-padding-top: 80px; }
+body { margin: 0; background: var(--ground); color: var(--ink);
+  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+a { color: inherit; }
+
+.bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center;
+  justify-content: space-between; padding: 10px 24px; background: var(--ground); border-bottom: 1px solid var(--line); }
+.bar strong { font-weight: 600; }
+.bar .group { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.small { font-size: 13px; color: var(--grey); }
+.btn { border: 1px solid var(--ink); background: transparent; border-radius: 999px; padding: 5px 14px; font-size: 14px; }
+.btn:hover { background: var(--ink); color: var(--ground); }
+.btn.fill { background: var(--ink); color: var(--ground); }
+.banner { padding: 10px 24px; border-bottom: 1px solid var(--line); font-size: 14px; }
+#warn { background: var(--alert); color: #fff; }
+
+main { display: grid; grid-template-columns: minmax(0, 1fr) 350px; gap: 40px; max-width: 1240px; margin: 0 auto;
+  padding: 28px 24px 120px; }
+#panel { position: sticky; top: 72px; align-self: start; max-height: calc(100vh - 90px); overflow: auto;
+  border-left: 1px solid var(--line); padding-left: 24px; }
+@media (max-width: 940px) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  #panel { position: static; max-height: none; border-left: 0; padding-left: 0; order: -1;
+    border-bottom: 1px solid var(--line); padding-bottom: 16px; }
+}
+
+.meta { font-size: 13px; color: var(--grey); }
+#sheetTitle { font-size: 26px; line-height: 1.25; font-weight: 600; margin: 6px 0 8px; letter-spacing: -0.01em; }
+.links { font-size: 14px; display: flex; gap: 18px; flex-wrap: wrap; margin-bottom: 8px; }
+#text { max-width: 74ch; font-size: 16.5px; line-height: 1.62; overflow-wrap: anywhere; }
+#text h2 { font-size: 15px; font-weight: 400; color: var(--grey); margin: 12px 0 0; }
+#text h2::before { content: "Title in the full text: "; }
+.part h3, .refs summary { font-size: 13px; font-weight: 600; color: var(--grey); border-top: 1px solid var(--line);
+  padding-top: 12px; margin: 30px 0 10px; }
+.refs summary { cursor: pointer; }
+#text h4 { font-size: 1em; margin: 1.3em 0 0.3em; }
+.j-p { margin: 0 0 0.85em; }
+.j-fig, .j-table-wrap, .j-boxed-text, .j-fn, .j-custom-meta, .j-supplementary-material { margin: 0.9em 0; font-size: 14.5px; }
+.j-fig, .j-table-wrap, .j-boxed-text { border-left: 2px solid var(--line); padding-left: 12px; }
+.j-label { font-weight: 600; }
+.j-kwd::after { content: "; "; }
+.j-ref { font-size: 13.5px; margin: 0.45em 0; color: #3b3b37; }
+#text table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 13.5px; margin: 0.5em 0; }
+#text td, #text th { border: 1px solid var(--line); padding: 3px 7px; vertical-align: top; text-align: left; }
+.dest { color: var(--grey); font-size: 0.88em; }
+mark { background: var(--mark); color: inherit; padding: 0 1px; border-radius: 2px; }
+mark.current { outline: 2px solid var(--ink); outline-offset: 1px; }
+.missing { border: 1px solid var(--alert); padding: 12px 14px; }
+
+.q { margin-bottom: 20px; }
+.q-title { font-weight: 600; margin-bottom: 8px; }
+.num { color: var(--grey); font-weight: 400; margin-right: 6px; }
+.pills { display: flex; gap: 8px; }
+.pill { border: 1px solid var(--ink); background: transparent; border-radius: 999px; padding: 6px 22px; min-width: 76px; }
+.pill[aria-pressed="true"] { background: var(--ink); color: var(--ground); }
+.field { display: block; font-size: 13px; color: var(--grey); margin-top: 10px; }
+.field input, .field textarea { display: block; width: 100%; margin-top: 4px; padding: 7px 9px; font-size: 15px;
+  color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 4px; }
+.hint { font-size: 13px; color: var(--grey); margin: 6px 0 0; }
+.marks { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 4px; }
+.marks-row { display: flex; gap: 12px; align-items: center; }
+.link { border: 0; background: none; padding: 0; text-decoration: underline; font-size: 14px; }
+#panel details { border-top: 1px solid var(--line); padding: 12px 0 0; margin-top: 14px; font-size: 14px; }
+#panel summary { cursor: pointer; font-weight: 600; }
+#defsBody p { margin: 8px 0; }
+#grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; margin-top: 10px; }
+#grid button { border: 1px solid var(--line); background: transparent; font-size: 10px; padding: 3px 0; border-radius: 2px;
+  color: var(--grey); }
+#grid button.done { background: var(--done); border-color: var(--done); color: #fff; }
+#grid button.here { outline: 2px solid var(--ink); outline-offset: 1px; }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="group"><strong>Hand check</strong><span class="small" id="file"></span></div>
+  <div class="group">
+    <button class="btn" id="prev" type="button">Previous</button>
+    <span id="pos"></span>
+    <button class="btn" id="next" type="button">Next</button>
+    <button class="btn" id="nextOpen" type="button">Next unrated</button>
+  </div>
+  <div class="group">
+    <span class="small" id="progress"></span>
+    <span class="small" id="saved"></span>
+    <button class="btn fill" id="download" type="button">Download my ratings</button>
+    <label class="btn" for="load">Load a ratings file</label>
+    <input type="file" id="load" accept=".csv,text/csv" hidden>
+  </div>
+</header>
+<div id="warn" class="banner" hidden>This browser is not saving your answers. Download your ratings before you close this page.</div>
+<div id="msg" class="banner" hidden></div>
+
+<main>
+  <article id="article">
+    <div id="meta" class="meta"></div>
+    <h1 id="sheetTitle"></h1>
+    <div id="links" class="links"></div>
+    <div id="text"></div>
+  </article>
+
+  <aside id="panel">
+    <div class="q">
+      <div class="q-title"><span class="num">1</span>Is it a trial?</div>
+      <div class="pills" data-q="is_trial">
+        <button class="pill" type="button" data-v="yes">Yes</button><button class="pill" type="button" data-v="no">No</button>
+      </div>
+    </div>
+    <div class="q">
+      <div class="q-title"><span class="num">2</span>Does it state its own registration?</div>
+      <div class="pills" data-q="registration_stated">
+        <button class="pill" type="button" data-v="yes">Yes</button><button class="pill" type="button" data-v="no">No</button>
+      </div>
+      <label class="field">The study's own identifier (leave empty if the article gives none)
+        <input id="registry_id" type="text" autocomplete="off" spellcheck="false">
+      </label>
+      <p id="idHint" class="hint" hidden></p>
+    </div>
+    <div class="q">
+      <div class="q-title"><span class="num">3</span>Is it original research in humans?</div>
+      <div class="pills" data-q="original_human">
+        <button class="pill" type="button" data-v="yes">Yes</button><button class="pill" type="button" data-v="no">No</button>
+      </div>
+    </div>
+    <label class="field">Notes
+      <textarea id="notes" rows="2"></textarea>
+    </label>
+
+    <div class="marks q" id="marksBox">
+      <div class="q-title">Marked words</div>
+      <div class="marks-row">
+        <button class="link" id="markPrev" type="button">previous</button>
+        <span id="markPos" class="small"></span>
+        <button class="link" id="markNext" type="button">next</button>
+      </div>
+      <p class="hint">The yellow marks are a plain word search, the same for every article (keys: n next, p previous).
+        They are not the computer's answer, and an article can state a registration in words that are not marked.</p>
+    </div>
+
+    <details id="defs"><summary>Definitions</summary><div id="defsBody"></div></details>
+    <details id="all"><summary>All articles</summary><div id="grid"></div></details>
+  </aside>
+</main>
+
+<script id="data" type="application/json">__DATA__</script>
+<script>
+/* pure:start */
+var YES_NO = {yes: 'yes', y: 'yes', 'true': 'yes', '1': 'yes', no: 'no', n: 'no', 'false': 'no', '0': 'no'};
+
+/* 'yes', 'no' or '' for anything else */
+function yesNo(value) {
+  var v = String(value == null ? '' : value).trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(YES_NO, v) ? YES_NO[v] : '';
+}
+
+function csvCell(value) {
+  var v = String(value == null ? '' : value);
+  return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+}
+
+function toCsv(columns, rows) {
+  var lines = [columns].concat(rows.map(function (row) { return columns.map(function (c) { return row[c]; }); }));
+  return lines.map(function (cells) { return cells.map(csvCell).join(','); }).join('\n') + '\n';
+}
+
+/* rows of a CSV as objects keyed by the header */
+function parseCsv(text) {
+  var rows = [], row = [], cell = '', quoted = false, i, ch;
+  text = String(text).replace(/^﻿/, '');
+  for (i = 0; i < text.length; i++) {
+    ch = text[i];
+    if (quoted) {
+      if (ch !== '"') cell += ch;
+      else if (text[i + 1] === '"') { cell += '"'; i++; }
+      else quoted = false;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell); cell = ''; rows.push(row); row = [];
+    } else cell += ch;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  var header = rows.shift() || [];
+  return rows.filter(function (r) { return r.length > 1 || r[0] !== ''; }).map(function (r) {
+    var o = {};
+    header.forEach(function (h, k) { o[h] = r[k] == null ? '' : r[k]; });
+    return o;
+  });
+}
+
+/* the sheet's rows with the rater's answers written in; every other cell stays as the sheet has it */
+function sheetRows(articles, answers, answerColumns) {
+  return articles.map(function (a) {
+    var row = Object.assign({}, a.sheet), given = answers[a.id] || {};
+    answerColumns.forEach(function (c) { if (given[c] != null) row[c] = given[c]; });
+    return row;
+  });
+}
+
+function isRated(answer) {
+  return !!(answer && answer.is_trial && answer.registration_stated && answer.original_human);
+}
+
+function sameTitle(a, b) {
+  var plain = function (s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); };
+  return plain(a) === plain(b);
+}
+/* pure:end */
+
+(function () {
+  'use strict';
+  var DATA = JSON.parse(document.getElementById('data').textContent);
+  var KEY = 'handcheck:' + DATA.file + ':' + DATA.sample;
+  var $ = function (id) { return document.getElementById(id); };
+  var known = {}, answers = {}, at = 0, storageOk = true, marks = [], markAt = -1;
+  DATA.articles.forEach(function (a) { known[a.id] = true; });
+
+  function blank() { return {is_trial: '', registration_stated: '', registry_id: '', original_human: '', notes: ''}; }
+  function clean(given) {
+    return {is_trial: yesNo(given.is_trial), registration_stated: yesNo(given.registration_stated),
+            registry_id: String(given.registry_id || '').trim(), original_human: yesNo(given.original_human),
+            notes: String(given.notes || '')};
+  }
+  function hasContent(a) { return !!(a.is_trial || a.registration_stated || a.registry_id || a.original_human || a.notes); }
+  function answer(id) { return answers[id] || blank(); }
+  function current() { return DATA.articles[at]; }
+
+  /* start from what the sheet already holds, then from what this browser has saved */
+  DATA.articles.forEach(function (a) { var start = clean(a.sheet); if (hasContent(start)) answers[a.id] = start; });
+  try {
+    var saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (saved && saved.answers) {
+      Object.keys(saved.answers).forEach(function (id) { if (known[id]) answers[id] = clean(saved.answers[id]); });
+      at = Math.min(Math.max(saved.at | 0, 0), DATA.articles.length - 1);
+    }
+  } catch (e) { storageOk = false; }
+
+  function save() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({answers: answers, at: at}));
+      $('saved').textContent = 'saved ' + new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+    } catch (e) { storageOk = false; }
+    $('warn').hidden = storageOk;
+  }
+
+  function say(text) { $('msg').textContent = text; $('msg').hidden = !text; }
+
+  function link(label, href) {
+    var a = document.createElement('a');
+    a.textContent = label; a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    return a;
+  }
+
+  function show(index) {
+    at = (index + DATA.articles.length) % DATA.articles.length;
+    var a = current(), s = a.sheet, links = $('links'), title;
+    $('meta').textContent = [s.id, s.field, s.year, a.journal].filter(Boolean).join(' · ');
+    $('sheetTitle').textContent = s.title;
+    links.textContent = '';
+    if (/^https:\/\//.test(s.url)) links.appendChild(link('Open on Europe PMC', s.url));
+    if (s.doi) links.appendChild(link('Open at the journal (DOI)', 'https://doi.org/' + encodeURI(s.doi)));
+    $('text').innerHTML = a.html || '<p class="missing">The full text could not be loaded into this page. ' +
+      'Read the article on Europe PMC (link above) and answer here.</p>';
+    title = $('text').querySelector('h2');
+    if (title && sameTitle(title.textContent, s.title)) title.remove();
+    marks = Array.prototype.slice.call($('text').querySelectorAll('mark'));
+    markAt = -1;
+    window.scrollTo(0, 0);
+    $('panel').scrollTop = 0;
+    save();
+    refresh();
+  }
+
+  function refresh() {
+    var a = current(), given = answer(a.id), done = 0, id = $('registry_id'), notes = $('notes'), hint = '';
+    document.querySelectorAll('.pills').forEach(function (group) {
+      group.querySelectorAll('.pill').forEach(function (pill) {
+        pill.setAttribute('aria-pressed', String(given[group.dataset.q] === pill.dataset.v));
+      });
+    });
+    if (document.activeElement !== id) id.value = given.registry_id;
+    if (document.activeElement !== notes) notes.value = given.notes;
+    if (given.registration_stated === 'yes' && !given.registry_id) hint = 'If the article gives the identifier, type it above.';
+    if (given.registration_stated === 'no' && given.registry_id) hint = 'You answered no and typed an identifier. Check which one you mean.';
+    $('idHint').textContent = hint; $('idHint').hidden = !hint;
+    DATA.articles.forEach(function (article, k) {
+      var cell = $('grid').children[k], rated = isRated(answers[article.id]);
+      if (rated) done++;
+      cell.className = (rated ? 'done' : '') + (k === at ? ' here' : '');
+    });
+    $('pos').textContent = 'Article ' + (at + 1) + ' of ' + DATA.articles.length;
+    $('progress').textContent = done + ' of ' + DATA.articles.length + ' rated';
+    $('markPos').textContent = marks.length ? (markAt < 0 ? marks.length + ' in this article' : (markAt + 1) + ' of ' + marks.length)
+                                            : 'none in this article';
+  }
+
+  function set(column, value) {
+    var a = current(), next = Object.assign(blank(), answer(a.id));
+    next[column] = value;
+    if (hasContent(next)) answers[a.id] = next; else delete answers[a.id];
+    save();
+    refresh();
+  }
+
+  function goMark(step) {
+    if (!marks.length) return;
+    if (markAt >= 0) marks[markAt].classList.remove('current');
+    markAt = markAt < 0 ? (step > 0 ? 0 : marks.length - 1) : (markAt + step + marks.length) % marks.length;
+    marks[markAt].classList.add('current');
+    marks[markAt].scrollIntoView({block: 'center'});
+    refresh();
+  }
+
+  function csv() { return toCsv(DATA.columns, sheetRows(DATA.articles, answers, DATA.answers)); }
+
+  function download() {
+    var open = DATA.articles.filter(function (a) { return !isRated(answers[a.id]); }).length;
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv()], {type: 'text/csv;charset=utf-8'}));
+    a.download = DATA.file;
+    document.body.appendChild(a); a.click(); a.remove();
+    say('Downloaded ' + DATA.file + '. ' + (open ? open + ' articles are not rated yet; download again when you have finished.'
+                                                 : 'All ' + DATA.articles.length + ' articles are rated.'));
+  }
+
+  function loadFile(file) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      var rows = parseCsv(reader.result), incoming = {}, differing = 0, count = 0;
+      if (!rows.length || DATA.columns.some(function (c) { return !(c in rows[0]); })) {
+        say(file.name + ' is not a ratings file for this page; nothing was loaded.');
+        return;
+      }
+      rows.forEach(function (row) {
+        var given = clean(row);
+        if (!known[row.id] || !hasContent(given)) return;
+        incoming[row.id] = given; count++;
+        if (answers[row.id] && JSON.stringify(answers[row.id]) !== JSON.stringify(given)) differing++;
+      });
+      if (!count) { say(file.name + ' holds no answers for the articles on this page; nothing was loaded.'); return; }
+      if (differing && !window.confirm('The file differs from what this browser holds for ' + differing +
+                                       ' articles. Use the answers in the file for those articles?')) return;
+      Object.keys(incoming).forEach(function (id) { answers[id] = incoming[id]; });
+      save(); refresh();
+      say('Loaded the answers for ' + (count === 1 ? '1 article' : count + ' articles') + ' from ' + file.name + '.');
+    };
+    reader.readAsText(file);
+  }
+
+  /* build the fixed parts once */
+  $('file').textContent = DATA.file;
+  DATA.definitions.forEach(function (d) {
+    var p = document.createElement('p'), b = document.createElement('b');
+    b.textContent = d[0] + '. '; p.appendChild(b); p.appendChild(document.createTextNode(d[1]));
+    $('defsBody').appendChild(p);
+  });
+  DATA.articles.forEach(function (a, k) {
+    var cell = document.createElement('button');
+    cell.type = 'button'; cell.textContent = k + 1; cell.title = a.id;
+    cell.addEventListener('click', function () { show(k); });
+    $('grid').appendChild(cell);
+  });
+  $('marksBox').hidden = !DATA.highlights;
+
+  document.querySelectorAll('.pills').forEach(function (group) {
+    group.addEventListener('click', function (event) {
+      var pill = event.target.closest('.pill');
+      if (pill) set(group.dataset.q, pill.getAttribute('aria-pressed') === 'true' ? '' : pill.dataset.v);
+    });
+  });
+  $('registry_id').addEventListener('input', function () { set('registry_id', this.value.trim()); });
+  $('notes').addEventListener('input', function () { set('notes', this.value); });
+  $('prev').addEventListener('click', function () { show(at - 1); });
+  $('next').addEventListener('click', function () { show(at + 1); });
+  $('nextOpen').addEventListener('click', function () {
+    for (var k = 1; k <= DATA.articles.length; k++) {
+      var index = (at + k) % DATA.articles.length;
+      if (!isRated(answers[DATA.articles[index].id])) { show(index); return; }
+    }
+    say('All ' + DATA.articles.length + ' articles are rated. Download your ratings.');
+  });
+  $('markPrev').addEventListener('click', function () { goMark(-1); });
+  $('markNext').addEventListener('click', function () { goMark(1); });
+  $('download').addEventListener('click', download);
+  $('load').addEventListener('change', function () { if (this.files[0]) loadFile(this.files[0]); this.value = ''; });
+  document.addEventListener('keydown', function (event) {
+    if (!DATA.highlights || event.metaKey || event.ctrlKey || event.altKey || /^(INPUT|TEXTAREA)$/.test(event.target.tagName)) return;
+    if (event.key === 'n') goMark(1);
+    if (event.key === 'p') goMark(-1);
+  });
+
+  window.handcheck = {csv: csv, answers: function () { return answers; }, show: show};
+  show(at);
+})();
+</script>
+</body>
+</html>
