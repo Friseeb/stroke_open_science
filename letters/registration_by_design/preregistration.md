@@ -1,12 +1,12 @@
 # OSF Preregistration: registration by study design
 
-Laid out in the order of the OSF Preregistration form; each heading is a field. Draft of 10 December 2026.
+Laid out in the order of the OSF Preregistration form; each heading is a field. Draft of 14 December 2026.
 
 ## Study information
 
 **Title.** Registration of trials and of other research in stroke, neurology, neuroscience and cardiology, 2015–2025: a cross-sectional meta-research study
 
-**Authors.** Sebastian Fridman (Western University, London, Canada); second rater to be named.
+**Authors.** Sebastian Fridman (Western University, London, Canada); Juan Racosta (second rater of the hand check; will also contribute to the draft and the final text of the letter).
 
 **Description.** ICMJE member journals have required clinical-trial registration as a condition of publication since 2005; the ICMJE encourages registration of non-trial research but does not require it ([ICMJE recommendations](https://www.icmje.org/recommendations/browse/publishing-and-editorial-issues/clinical-trial-registration.html)). In a manually assessed sample of biomedical research articles, protocol registration was reported in 67% of clinical trials and 3% of the remaining research articles ([Serghiou 2021](https://doi.org/10.1371/journal.pbio.3001107)). This study will estimate registration by field, study design, year and the income group of the first author's country, using full texts.
 
@@ -29,7 +29,7 @@ Research questions:
 
 **Blinding.** No blinding is involved in the main study.
 
-**Is there any additional blinding in this study?** In the hand check, the two raters work independently and do not see the output of either rule or each other's ratings. The rating sheets are drawn before any results table is produced. The rules' output for the sampled articles, and the sizes of the lists they were drawn from, are kept in a separate key file that the raters do not open, and the outcome analysis is run only after both raters have finished. One limit: SF is one of the raters and has seen the output of a preliminary version of the rule for the audited stroke trials (see Existing data), so SF is not fully blind for the 26 stroke trials in the sample.
+**Is there any additional blinding in this study?** In the hand check, the two raters work independently and do not see the output of either rule or each other's ratings. The rating sheets are drawn before any results table is produced. The rules' output for the sampled articles, and the sizes of the lists they were drawn from, are kept in a separate key file that the raters do not open, and the outcome analysis is run only after both raters have finished. One limit: SF is one of the raters and has seen the output of a preliminary version of the rule for the audited stroke trials (see Existing data), so SF is not fully blind for the 26 stroke trials in the sample. The second rater, JR, joined after this plan was written and has seen the public dashboard only (see Existing data).
 
 **Study design.** Cross-sectional analysis of an existing bibliographic corpus in four fields: stroke, neurology, neuroscience and cardiology. Each article is classified by study design, and the outcome is whether its full text states a registration. There is no intervention.
 
@@ -44,6 +44,8 @@ Research questions:
 - for stroke only, full-text registration read with a preliminary version of the rule used here: all 1,605 audited trials, 400 sampled other studies and 157 systematic reviews;
 - an exploratory policy check of 14 stroke and neurology journals.
 
+Of these, the second rater, Juan Racosta (JR), who joined the study in December 2026, has seen only the public dashboard.
+
 PubMed publication-type lists used to classify study design were downloaded on 19 November 2026 (they cover publication years 2015 to 2026). They classify papers and contain no outcome. With the rule used here (a registration statement with a cue, outside the reference list), no full-text result has been seen for neurology, neuroscience or cardiology, and the final version has not been run on any field. The re-reading of all full texts, the ClinicalTrials.gov lookups, the journal audit and every analysis below will be run after registration.
 
 On 4 and 5 December 2026, after three reviews of this plan and before registration, the two rules were corrected:
@@ -52,7 +54,7 @@ On 4 and 5 December 2026, after three reviews of this plan and before registrati
 
 On 5 December 2026 the first-author country column of the same local copy was counted, and no outcome column was read: OpenAlex gave no first-author country for 12% to 14% of the articles in each field, two articles had a territory the income table does not classify, and five articles carried Namibia's country code (NA), which the analysis code had read as a missing value. The code now reads country codes as text.
 
-The reviews and tests on synthetic data also identified implementation errors: identifier ordering, retry handling, denominators, validation outputs, hand-check weights for articles retrieved in two fields, and intervals that shrank to a single value. The corrected collection and analysis code is in commit a7b74d3 (see Other). No study collection or outcome analysis was run during these corrections.
+The reviews and tests on synthetic data also identified implementation errors: identifier ordering, retry handling, denominators, validation outputs, hand-check weights for articles retrieved in two fields, and intervals that shrank to a single value. The corrected collection and analysis code is in commit da01da4 (see Other). No study collection or outcome analysis was run during these corrections.
 
 **Data collection procedures.**
 - Corpus: OpenAlex journal articles and reviews with a DOI, published 2015–2025, retrieved by title terms (below). Publication year 2026 is left out: the corpus was retrieved on 13 October 2026, when the year was incomplete, full texts reach Europe PMC months after publication, and PubMed assigns publication types late. 2026 will be reported later from a subsequent benchmark run, with the same rules and labelled as an update.
@@ -64,7 +66,7 @@ The reviews and tests on synthetic data also identified implementation errors: i
 - First author's country: the country OpenAlex gives for the first author. Income group: the World Bank classification as stored by the benchmark on 11 October 2026 (`configs/country_income_groups.csv` at the commit below; Taiwan, Jersey and four French overseas departments were added by hand as high income). This one classification is applied to every publication year, although a country's group may have been different in the year of publication.
 - Trial registration dates: from the ClinicalTrials.gov API (first submitted date, start date, and whether the start date is actual or estimated).
 - Journal policies: from each journal's author instructions and editorial-policy pages, and the publisher's policy page when the journal's instructions link to it, saved to the Wayback Machine on the day of access. SF codes all journals. For every item coded yes, the supporting sentence is quoted in the supplement with the archive link, so the coding can be checked. A page that cannot be opened is recorded as such.
-- Collection code: `letters/registration_by_design/collect.py` at commit a7b74d3.
+- Collection code: `letters/registration_by_design/collect.py` at commit da01da4.
 
 **Sample size.**
 
@@ -87,7 +89,7 @@ Hand check: 200 audited full texts across the four fields.
 
 **Measured variables.**
 
-*Study design* (rules in `scripts/search_stroke_dois.py` at commit a7b74d3: rule base ea8ab04 with the changes of 4 and 5 December 2026). Each article gets one class:
+*Study design* (rules in `scripts/search_stroke_dois.py` at commit da01da4: rule base ea8ab04 with the changes of 4 and 5 December 2026). Each article gets one class:
 1. trial: reports of interventional trials, trial protocols and secondary analyses of trial data. An article that PubMed types as a trial is always a trial; an article that only the text rule finds is a trial unless it falls in classes 2 to 6;
 2. systematic review or meta-analysis;
 3. case report;
@@ -127,7 +129,7 @@ Each class is PubMed's publication type or MeSH (one query per field, design and
 
 ## Analysis plan
 
-**Statistical models.** Code: `letters/registration_by_design/analysis.py` at commit a7b74d3.
+**Statistical models.** Code: `letters/registration_by_design/analysis.py` at commit da01da4.
 1. **Rates.** Proportions with Wilson 95% intervals, by field, design and period. Primary period 2022–2025; secondary 2015–2025.
 2. **Primary comparison.** In each field, trials minus other research articles, with Newcombe hybrid-score 95% intervals: registration statements detected in the full text, 2022–2025.
 3. **Trend.** Logistic regression of the outcome on publication year, separately for trials and for other research articles in each field, reported as the odds ratio per year with a 95% interval.
@@ -168,7 +170,7 @@ Each class is PubMed's publication type or MeSH (one query per field, design and
 ## Other
 
 **Other.**
-- Data and code: GitHub (github.com/Friseeb/stroke_open_science, branch letter/registration-by-design). The rules, the collection code, the analysis code, the reading page for the hand check and their tests are fixed at commit a7b74d3c6cbc3dd4a7cb4c06facda5c3c65ce7f2; the tests use synthetic data and no study outcomes. Data and code will be archived on Zenodo with a DOI at submission. Per-article design classes and outcomes will be shared as CSV.
+- Data and code: GitHub (github.com/Friseeb/stroke_open_science, branch letter/registration-by-design). The rules, the collection code, the analysis code, the reading page for the hand check and their tests are fixed at commit da01da4f4f0cf73de41950d8376378d9d33151ef; the tests use synthetic data and no study outcomes. Data and code will be archived on Zenodo with a DOI at submission. Per-article design classes and outcomes will be shared as CSV. The hand check will be shared in the same archive: the list of the 200 articles, each rater's answers before discussion, the agreed answers and the key with the rules' output, so that anyone can rebuild the reading page and repeat the check. None of these files is made public before both raters have finished.
 - Known limits. Articles are treated as independent, although several reports of one trial, and journals that require a registration statement, make them clustered; intervals for article-level rates are therefore somewhat too narrow (RQ4 is also given per unique NCT number). The hand check pools all years, so a change in the rule's accuracy over time cannot be separated from the trend in RQ2. H1 is expected to be supported in every field; the size of the gap, by field and year, is the result of interest.
 - Related work. This letter is the first publication from the Stroke Open-Science Benchmark, which compares stroke with neurology, neuroscience and cardiology. The main benchmark paper (open access, data and code sharing, preprints and data-availability statements in the four fields) will have its own registration in the same OSF project. Its descriptive results are already public on the benchmark's dashboard, and that registration will say so.
 - Deviations from this plan will be reported in the supplement.
