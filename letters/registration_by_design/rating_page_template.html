@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hand check: __FILE__</title>
 <style>
-:root { --ground: #f1f1ef; --ink: #141414; --grey: #63635e; --line: #c6c6c1; --mark: #ffe27a; --done: #1b7f5a; --alert: #b3261e; }
+/* One accent, the benchmark's red. The yes / no buttons stay black, so that no answer looks preferred. */
+:root { --ground: #f1f1ef; --ink: #141414; --grey: #63635e; --line: #c6c6c1; --mark: #ffe27a; --accent: #d7263d; }
 * { box-sizing: border-box; }
 html { scroll-padding-top: 80px; }
 body { margin: 0; background: var(--ground); color: var(--ink);
@@ -13,17 +14,24 @@ body { margin: 0; background: var(--ground); color: var(--ink);
 button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 a { color: inherit; }
+a:hover { color: var(--accent); }
+button:focus-visible, .btn:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible, a:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center;
-  justify-content: space-between; padding: 10px 24px; background: var(--ground); border-bottom: 1px solid var(--line); }
+  justify-content: space-between; padding: 10px 24px; background: var(--ground); border-top: 3px solid var(--accent);
+  border-bottom: 1px solid var(--line); }
 .bar strong { font-weight: 600; }
+.bar strong::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--accent);
+  margin-right: 9px; }
+#meter { position: absolute; left: 0; bottom: -2px; height: 3px; width: 0; background: var(--accent); transition: width 0.3s ease-out; }
 .bar .group { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .small { font-size: 13px; color: var(--grey); }
 .btn { border: 1px solid var(--ink); background: transparent; border-radius: 999px; padding: 5px 14px; font-size: 14px; }
 .btn:hover { background: var(--ink); color: var(--ground); }
 .btn.fill { background: var(--ink); color: var(--ground); }
 .banner { padding: 10px 24px; border-bottom: 1px solid var(--line); font-size: 14px; }
-#warn { background: var(--alert); color: #fff; }
+#warn { background: var(--accent); color: #fff; }
 
 main { display: grid; grid-template-columns: minmax(0, 1fr) 350px; gap: 40px; max-width: 1240px; margin: 0 auto;
   padding: 28px 24px 120px; }
@@ -36,6 +44,7 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 350px; gap: 40px; ma
 }
 
 .meta { font-size: 13px; color: var(--grey); }
+.meta b { color: var(--accent); font-weight: 600; }
 #sheetTitle { font-size: 26px; line-height: 1.25; font-weight: 600; margin: 6px 0 8px; letter-spacing: -0.01em; }
 .links { font-size: 14px; display: flex; gap: 18px; flex-wrap: wrap; margin-bottom: 8px; }
 #text { max-width: 74ch; font-size: 16.5px; line-height: 1.62; overflow-wrap: anywhere; }
@@ -55,12 +64,12 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 350px; gap: 40px; ma
 #text td, #text th { border: 1px solid var(--line); padding: 3px 7px; vertical-align: top; text-align: left; }
 .dest { color: var(--grey); font-size: 0.88em; }
 mark { background: var(--mark); color: inherit; padding: 0 1px; border-radius: 2px; }
-mark.current { outline: 2px solid var(--ink); outline-offset: 1px; }
-.missing { border: 1px solid var(--alert); padding: 12px 14px; }
+mark.current { outline: 2px solid var(--accent); outline-offset: 1px; }
+.missing { border: 1px solid var(--accent); padding: 12px 14px; }
 
 .q { margin-bottom: 20px; }
 .q-title { font-weight: 600; margin-bottom: 8px; }
-.num { color: var(--grey); font-weight: 400; margin-right: 6px; }
+.num { color: var(--accent); font-weight: 600; margin-right: 8px; }
 .pills { display: flex; gap: 8px; }
 .pill { border: 1px solid var(--ink); background: transparent; border-radius: 999px; padding: 6px 22px; min-width: 76px; }
 .pill[aria-pressed="true"] { background: var(--ink); color: var(--ground); }
@@ -77,8 +86,8 @@ mark.current { outline: 2px solid var(--ink); outline-offset: 1px; }
 #grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; margin-top: 10px; }
 #grid button { border: 1px solid var(--line); background: transparent; font-size: 10px; padding: 3px 0; border-radius: 2px;
   color: var(--grey); }
-#grid button.done { background: var(--done); border-color: var(--done); color: #fff; }
-#grid button.here { outline: 2px solid var(--ink); outline-offset: 1px; }
+#grid button.done { background: var(--ink); border-color: var(--ink); color: var(--ground); }
+#grid button.here { outline: 2px solid var(--accent); outline-offset: 1px; }
 </style>
 </head>
 <body>
@@ -97,6 +106,7 @@ mark.current { outline: 2px solid var(--ink); outline-offset: 1px; }
     <label class="btn" for="load">Load a ratings file</label>
     <input type="file" id="load" accept=".csv,text/csv" hidden>
   </div>
+  <div id="meter"></div>
 </header>
 <div id="warn" class="banner" hidden>This browser is not saving your answers. Download your ratings before you close this page.</div>
 <div id="msg" class="banner" hidden></div>
@@ -265,7 +275,9 @@ function sameTitle(a, b) {
   function show(index) {
     at = (index + DATA.articles.length) % DATA.articles.length;
     var a = current(), s = a.sheet, links = $('links'), title;
-    $('meta').textContent = [s.id, s.field, s.year, a.journal].filter(Boolean).join(' · ');
+    $('meta').textContent = '';
+    $('meta').appendChild(document.createElement('b')).textContent = s.id;
+    $('meta').appendChild(document.createTextNode([''].concat([s.field, s.year, a.journal].filter(Boolean)).join(' · ')));
     $('sheetTitle').textContent = s.title;
     links.textContent = '';
     if (/^https:\/\//.test(s.url)) links.appendChild(link('Open on Europe PMC', s.url));
@@ -301,6 +313,7 @@ function sameTitle(a, b) {
     });
     $('pos').textContent = 'Article ' + (at + 1) + ' of ' + DATA.articles.length;
     $('progress').textContent = done + ' of ' + DATA.articles.length + ' rated';
+    $('meter').style.width = (100 * done / DATA.articles.length) + '%';
     $('markPos').textContent = marks.length ? (markAt < 0 ? marks.length + ' in this article' : (markAt + 1) + ' of ' + marks.length)
                                             : 'none in this article';
   }
